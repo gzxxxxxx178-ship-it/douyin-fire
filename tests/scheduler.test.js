@@ -102,3 +102,44 @@ test('磁盘写入失败时停止调度', async t => {
   assert.equal(f.app.status().fault,true)
   assert.equal(clicked,false)
 })
+
+const once = {id:job.id, day:clock(t0).day, confirmed:true, message:'本次问候', skip:false}
+test('单次发送校验明确确认、日期、收件人与文案',async t => {
+  const f = await fixture(t)
+  for (const patch of [{confirmed:false},{day:'2000-01-01'},{id:'0:1:1:2'},{message:'  '},{skip:null}]) {
+    await assert.rejects(f.app.action('once',{...once,...patch}))
+  }
+  assert.equal(f.count,0)
+})
+test('手动与定时共享今日锁，重启和重复点击不重发，明天正常运行',async t => {
+  const f = await fixture(t)
+  await f.enable()
+  f.time += hour
+  const sending = f.app.action('once',once)
+  await Promise.all([f.app.tick(),assert.rejects(f.app.action('once',once),/正在处理/)])
+  assert.equal((await sending).kind,'sent')
+  const app = f.boot()
+  await assert.rejects(app.action('once',once),/今天已处理/)
+  await app.tick()
+  assert.equal(f.count,1)
+  assert.equal(app.status().jobs[0].enabled,true)
+  f.time += 24*hour
+  await app.tick()
+  assert.equal(f.count,2)
+})
+test('单次发送检查失败不改计划，进入发送阶段后未知结果禁止再发',async t => {
+  let atSend = false
+  const f = await fixture(t,reserve => {
+    if (atSend) reserve()
+    throw new Error('错误细节')
+  })
+  await f.enable()
+  assert.equal((await f.app.action('once',once)).kind,'error')
+  assert.equal(f.app.status().jobs[0].today,false)
+  atSend = true
+  assert.equal((await f.app.action('once',once)).kind,'error')
+  const app = f.boot()
+  assert.equal(app.status().jobs[0].today,true)
+  assert.equal(app.status().jobs[0].enabled,true)
+  await assert.rejects(app.action('once',once),/今天已处理/)
+})

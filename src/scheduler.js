@@ -102,7 +102,14 @@ export class Scheduler {
         return
       }
       requireThat(existing, '找不到这项任务。')
-      if (op === 'check') return await this.run(existing, true)
+      if (op === 'check') return await this.run(existing, 'check')
+      if (op === 'once') {
+        const { day } = clock(this.now())
+        requireThat(input.confirmed === true && input.day === day, '请重新核对今天的发送内容并确认。')
+        requireThat(this.data.days[existing.id] !== day, '这位好友今天已处理，已阻止重复发送。')
+        const once = validate({ ...existing, message: input.message, skip: input.skip })
+        return await this.run(once, 'once')
+      }
       if (op === 'remove') {
         this.persist(s => { s.jobs = s.jobs.filter(j => j.id !== input.id) })
         return
@@ -117,7 +124,9 @@ export class Scheduler {
       })
     } finally { this.busy = false }
   }
-  async run(job, check) {
+  async run(job, mode) {
+    const check = mode === 'check'
+    const manual = mode === 'once'
     const day = clock(this.now()).day
     let locked = false
     const reserve = () => {
@@ -136,14 +145,16 @@ export class Scheduler {
       if (this.fault) throw e
       kind = 'error'
       detail = (check ? '试运行失败。' : '') + (e instanceof Notice ? e.message : '无法确认网页状态，请检查登录和网络。')
-      if (!check) detail += ' 今日不再自动尝试。'
+      if (manual) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 未进入发送阶段。'
+      else if (!check) detail += ' 今日不再自动尝试。'
     }
-    if (check || kind === 'error') this.persist(s => {
+    if (manual) detail = '发送一次 · ' + detail
+    if (check || (!manual && kind === 'error')) this.persist(s => {
       const entry = s.jobs.find(j => j.id === job.id)
       entry.checked = kind === 'check'
       if (!entry.checked) entry.enabled = false
     })
-    this.log(job, detail, kind, !check && !locked && day === clock(this.now()).day)
+    this.log(job, detail, kind, mode === 'scheduled' && !locked && day === clock(this.now()).day)
     return {detail, kind}
   }
   async tick() {
@@ -153,7 +164,7 @@ export class Scheduler {
       j.time <= time && this.data.days[j.id] !== day)
     if (!job) return
     this.busy = true
-    try { return await this.run(job, false) }
+    try { return await this.run(job, 'scheduled') }
     finally { this.busy = false }
   }
 }

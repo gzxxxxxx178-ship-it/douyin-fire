@@ -11,7 +11,7 @@
 <body>
 <header><nav>
   <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#ff653e" d="M12 0c9 4 13 11 13 16 2-1 3-4 3-5 10 18-5 25-12 25C4 36-4 23 5 13c0 4 2 5 2 5C7 11 16 8 12 0Z"/><path fill="#ffdb91" d="M16 34c-10-2-5-10-1-15 0 3 1 4 4 5 3 4 3 8-3 10"/></svg>拾火</div>
-  <span class="sub">抖音续火助手 · 0.1.1</span>
+  <span class="sub">抖音续火助手 · 0.1.2</span>
   <span class="spacer"></span>
   <span class="clock" id="clock"></span>
   <button id="open" class="plain"><i data-icon="external"></i>打开抖音聊天</button>
@@ -60,6 +60,18 @@
     <p id="hint">保存后默认为暂停状态，需要先试运行。</p>
     <div class="actions end"><button class="plain" type="button" id="cancel">取消</button><button class="primary" type="submit" id="save" disabled>保存计划</button></div>
   </form>
+</dialog>
+<dialog id="once" aria-labelledby="once-title">
+  <h2 id="once-title">发送一次</h2>
+  <div class="who" id="recipient"></div>
+  <label for="once-message">本次消息 <small>不会修改每日计划</small></label>
+  <input id="once-message" maxlength="100" required autocomplete="off">
+  <label class="check"><input type="checkbox" id="once-skip">今天自己发过消息就跳过</label>
+  <p>确认后立即检查并发送。发送后今天不再定时发送，原计划的启停状态不变。请确认已获平台许可和对方同意。</p>
+  <div class="actions end">
+    <button class="plain" id="once-cancel" autofocus>取消</button>
+    <button class="primary" id="once-send">确认发送</button>
+  </div>
 </dialog>
 <dialog id="confirm">
   <h2 id="question"></h2><p id="explain"></p>

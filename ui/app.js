@@ -57,7 +57,26 @@ function button(title, css, fn, disabled) {
   btn.disabled = disabled
   return btn
 }
-function task(j, busy) {
+function sendOnce(j, day) {
+  const dialog = $('once')
+  const input = $('once-message')
+  $('recipient').textContent = '发给「' + j.name + '」'
+  input.value = j.message
+  $('once-skip').checked = j.skip
+  $('once-cancel').onclick = () => dialog.close()
+  $('once-send').onclick = handler(async () => {
+    if (!dialog.open) return
+    if (!input.value.trim()) input.value = ''
+    if (!input.reportValidity()) return
+    const payload = {id:j.id, day, message:input.value, skip:$('once-skip').checked, confirmed:true}
+    dialog.close()
+    notify('正在核对会话，请勿操作任务标签页…')
+    notify((await call('once',payload)).detail)
+  })
+  dialog.onclose = () => { input.value = '' }
+  dialog.showModal()
+}
+function task(j, busy, day) {
   const box = element('article','','job')
   const title = element('div','','row')
   title.append(element('strong', j.name), element('time', j.time))
@@ -65,6 +84,7 @@ function task(j, busy) {
   const state = j.enabled ? j.next + ' ' + j.time + ' 执行' : j.checked ? '已暂停' : '待试运行'
   const toggle = () => call('toggle', { id:j.id, enabled:!j.enabled })
   actions.append(element('span', state, 'state' + (j.enabled ? ' live' : '')),
+    button(j.today ? '今日已处理' : '发送一次','plain', () => sendOnce(j, day), busy || j.today),
     button('试运行','soft',async () => {
       notify('正在检查会话，不会发送消息…')
       notify((await call('check',{id:j.id})).detail)
@@ -102,7 +122,7 @@ async function refresh() {
   $('done').textContent = s.jobs.filter(j => j.today).length
   $('empty').hidden = !!s.jobs.length
   $('nolog').hidden = !!s.logs.length
-  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault)))
+  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
 function edit(job) {
