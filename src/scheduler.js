@@ -15,7 +15,7 @@ export function validate(input) {
   requireThat(typeof id === 'string' && /^0:1:\d+:\d+$/.test(id) &&
     typeof name === 'string' && name.trim() && name.length <= 120, '请重新读取好友单聊。')
   requireThat(typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time), '请选择有效时间。')
-  requireThat(typeof message === 'string' && message.trim() && message.length <= 100 &&
+  requireThat(typeof message === 'string' && /[^\s\u200b-\u200d]/.test(message) && message.length <= 100 &&
     !/[\x00-\x1f\u2028\u2029]/.test(message), '请输入 1 到 100 个字符的单行消息。')
   requireThat(typeof skip === 'boolean', '请确认跳过规则。')
   return { id, name, time, message: message.trim(), skip }
@@ -50,11 +50,14 @@ export class Scheduler {
     this.busy = false
     this.binding = null
     this.fault = false
+    this.batch = null
+    this.checking = null
   }
   status() {
     const {day, time, tomorrow} = clock(this.now())
     const {jobs, logs, days} = this.data
     return { day, time, busy: this.busy, fault: this.fault, logs,
+      batch: this.batch && {...this.batch}, checking: this.checking,
       jobs: jobs.map(j => ({ ...j, today: days[j.id] === day,
         next: days[j.id] === day || j.start >= tomorrow ? '明天' : '今天' })) }
   }
@@ -78,11 +81,53 @@ export class Scheduler {
       for (const id of Object.keys(s.days)) if (s.days[id] < day) delete s.days[id]
     })
   }
+  toggle(enabled, id = null) {
+    const {day, time, tomorrow} = clock(this.now())
+    const targets = this.data.jobs.filter(j => (id === null || j.id === id) &&
+      j.enabled !== enabled && (!enabled || j.checked))
+    const ids = new Set(targets.map(j => j.id))
+    if (ids.size) this.persist(s => {
+      for (const job of s.jobs) {
+        if (!ids.has(job.id)) continue
+        job.enabled = enabled
+        if (enabled) job.start = time >= job.time ? tomorrow : day
+      }
+    })
+    return ids.size
+  }
+  async checkAll() {
+    const jobs = this.data.jobs.slice()
+    requireThat(jobs.length, '请先添加好友。')
+    const batch = {total:jobs.length, completed:0, ready:0, skip:0, failed:0, running:true}
+    this.batch = batch
+    try {
+      for (const job of jobs) {
+        this.checking = job.id
+        const result = await this.run(job, 'check')
+        batch.completed++
+        if (result.kind === 'error') batch.failed++
+        else if (result.skipped) batch.skip++
+        else batch.ready++
+      }
+      return batch
+    } finally {
+      batch.running = false
+      this.checking = null
+    }
+  }
   async action(op, input = {}) {
     if (op === 'status') return this.status()
+    // Pausing must remain available while a check or scheduled preflight is in progress.
+    if (op === 'pauseAll') return this.toggle(false)
+    if (op === 'toggle' && input.enabled === false) {
+      requireThat(this.data.jobs.some(j => j.id === input.id), '找不到这项任务。')
+      return this.toggle(false, input.id)
+    }
     requireThat(!this.busy && !this.fault, '任务正在处理或调度已停止。')
     this.busy = true
     try {
+      if (op === 'checkAll') return await this.checkAll()
+      if (op === 'startAll') return this.toggle(true)
       if (op === 'open') return await this.chat.open()
       if (op === 'bind') {
         this.binding = await this.chat.current()
@@ -99,10 +144,15 @@ export class Scheduler {
           s.jobs.sort((a,b) => a.time.localeCompare(b.time))
         })
         this.binding = null
+        this.batch = null
         return
       }
       requireThat(existing, '找不到这项任务。')
-      if (op === 'check') return await this.run(existing, 'check')
+      if (op === 'check') {
+        this.batch = null
+        this.checking = existing.id
+        return await this.run(existing, 'check')
+      }
       if (op === 'once') {
         const { day } = clock(this.now())
         requireThat(input.confirmed === true && input.day === day, '请重新核对今天的发送内容并确认。')
@@ -112,50 +162,54 @@ export class Scheduler {
       }
       if (op === 'remove') {
         this.persist(s => { s.jobs = s.jobs.filter(j => j.id !== input.id) })
+        this.batch = null
         return
       }
-      requireThat(op === 'toggle' && typeof input.enabled === 'boolean', '操作无效。')
-      requireThat(!input.enabled || existing.checked, '请先通过试运行。')
-      const {day, time, tomorrow} = clock(this.now())
-      this.persist(s => {
-        const job = s.jobs.find(j => j.id === input.id)
-        job.enabled = input.enabled
-        job.start = time >= job.time ? tomorrow : day
-      })
-    } finally { this.busy = false }
+      requireThat(op === 'toggle' && input.enabled === true, '操作无效。')
+      requireThat(existing.checked, '请先通过试运行。')
+      return this.toggle(true, input.id)
+    } finally { this.busy = false; this.checking = null }
   }
   async run(job, mode) {
     const check = mode === 'check'
     const manual = mode === 'once'
     const day = clock(this.now()).day
     let locked = false
+    const paused = () => mode === 'scheduled' && !locked &&
+      !this.data.jobs.find(j => j.id === job.id)?.enabled
     const reserve = () => {
+      requireThat(!paused(), '计划已暂停。')
       requireThat(!locked && !check && clock(this.now()).day === day &&
         this.data.days[job.id] !== day, '日期变化或今日已处理，停止发送。')
       this.log(job, '已锁定今日任务，若执行中断请手动核对。', 'pending', true)
       locked = true
     }
-    let detail, kind
+    let detail, kind, skipped = false
     try {
       const result = await this.chat.process(job, day, check, reserve)
+      skipped = result === 'skip'
       kind = check ? 'check' : result === 'skip' ? 'skip' : 'sent'
       detail = check ? (result === 'skip' ? '试运行通过，今天已发过，会跳过。' : '试运行通过，未输入或发送消息。')
         : result === 'skip' ? '已看到你今天发过消息，跳过。' : '网页已显示新消息，请以抖音为准。'
     } catch (e) {
       if (this.fault) throw e
+      if (paused()) return { kind:'paused', detail:'计划已暂停。' }
       kind = 'error'
       detail = (check ? '试运行失败。' : '') + (e instanceof Notice ? e.message : '无法确认网页状态，请检查登录和网络。')
       if (manual) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 未进入发送阶段。'
       else if (!check) detail += ' 今日不再自动尝试。'
     }
+    if (paused()) return { kind:'paused', detail:'计划已暂停。' }
     if (manual) detail = '发送一次 · ' + detail
     if (check || (!manual && kind === 'error')) this.persist(s => {
       const entry = s.jobs.find(j => j.id === job.id)
       entry.checked = kind === 'check'
+      if (check) entry.lastCheck = {day, time:clock(this.now()).time, detail,
+        result: entry.checked ? (skipped ? 'skip' : 'ready') : 'failed'}
       if (!entry.checked) entry.enabled = false
     })
     this.log(job, detail, kind, mode === 'scheduled' && !locked && day === clock(this.now()).day)
-    return {detail, kind}
+    return {detail, kind, skipped}
   }
   async tick() {
     if (this.busy || this.fault) return

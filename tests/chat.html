@@ -36,6 +36,9 @@
       append('昨天的问候',true,86400000,1)
       if(mode==='skip') append('已经发过',true,0,2)
       if(mode==='draft') editor.innerText='不许覆盖'
+      if(mode==='caret') editor.innerHTML='<div><span>&#8203;</span></div>'
+      if(mode==='mixedDraft') editor.innerText='\u200b草稿\u200b'
+      if(mode==='imageDraft') editor.innerHTML='<img alt="图片">'
     }
   })
   if (mode === 'delayed' || mode === 'rerender' || mode === 'blocked') {

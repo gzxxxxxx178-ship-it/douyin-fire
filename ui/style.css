@@ -9,3 +9,18 @@ dialog{width:min(92vw,440px);padding:27px;color:inherit;box-shadow:0 24px 80px #
 [hidden]{display:none!important}
 @media(max-width:850px){.columns{grid-template-columns:1fr}.card{min-height:auto}.hero img{right:-7%;height:90%;top:8%}.intro{padding:26px}.sub{display:none}}
 @media(max-width:640px){nav,main{padding:0 14px}nav{height:65px}.clock,.hero img{display:none}.hero{margin-top:16px}.intro{padding:21px 18px}h1{font-size:25px}.head{padding:0 16px;height:68px}.numbers{gap:10px}.numbers div{gap:5px;font-size:12px}.numbers div+div{padding-left:10px}.numbers b{font-size:20px}.job{margin:0 14px}.job .state{width:100%}}
+.batch{background:#fffbf7;padding:17px 24px;border-bottom:1px solid var(--line)}
+.batch .actions{margin:0;gap:8px}
+.batch button{height:36px;padding:0 12px}
+.batch p{font-weight:600;color:#60473b}
+.batch small{display:block;line-height:1.65;margin-top:2px}
+.job .row .state{width:auto;flex-shrink:0}
+.job .message{display:flex;align-items:baseline;gap:10px;justify-content:space-between;flex-wrap:wrap;color:#4f4946}
+.job .message small{flex-shrink:0}
+.job .result{font-size:13px;color:#217252}
+.job .result.failed{color:#bc3917}
+.job .result.running{color:#b6571e}
+.job .actions button:nth-child(5){margin-left:auto}
+#logs{max-height:78vh}
+@media(max-width:600px){.batch{padding:15px}.batch button{font-size:13px;gap:3px;padding:0 8px}.batch i{display:none}.job .actions button:nth-child(5){margin-left:0}.job .row{flex-wrap:wrap}}
+#toast{pointer-events:none}

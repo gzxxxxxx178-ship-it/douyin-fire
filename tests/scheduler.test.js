@@ -143,3 +143,63 @@ test('单次发送检查失败不改计划，进入发送阶段后未知结果�
   assert.equal(app.status().jobs[0].enabled,true)
   await assert.rejects(app.action('once',once),/今天已处理/)
 })
+
+test('五项试运行一次，混合结果不阻塞，批量启动不改原起始日，暂停持久化',async t => {
+  const {app,boot} = await fixture(t)
+  for (let i=1; i<=4; i++) {
+    const item = {...job, id:'0:1:12:'+(34+i), name:'样本'+i}
+    app.chat.current = async () => item
+    await app.action('bind')
+    await app.action('save',item)
+  }
+  const calls = []
+  app.chat.process = async (item,day,check) => {
+    calls.push({id:item.id,check})
+    if (calls.length===2) throw Error('bad')
+    return calls.length===3 ? 'skip' : 'ready'
+  }
+  assert.equal(await app.action('startAll'),0)
+  const checking = app.action('checkAll')
+  assert.equal(app.status().batch.running,true)
+  await assert.rejects(app.action('checkAll'),/正在处理/)
+  assert.deepEqual(await checking,{total:5,completed:5,ready:3,failed:1,skip:1,running:false})
+  assert.equal(calls.length,5)
+  assert.equal(new Set(calls.map(x=>x.id)).size,5)
+  assert.ok(calls.every(x=>x.check))
+  assert.equal(app.status().jobs.some(j=>j.enabled || j.today),false)
+  await app.action('toggle',{id:job.id,enabled:true})
+  app.now = () => t0+2*hour
+  assert.equal(await app.action('startAll'),3)
+  assert.equal(app.status().jobs[0].start,clock(t0).day)
+  assert.equal(app.status().jobs[2].start,clock(t0).tomorrow)
+  assert.equal(app.status().jobs[1].enabled,false)
+  assert.equal(await app.action('startAll'),0)
+  assert.equal(await app.action('pauseAll'),4)
+  assert.equal(boot().status().jobs.some(j=>j.enabled),false)
+})
+test('定时检查中可一键暂停且不进入发送阶段',async t => {
+  const f=await fixture(t)
+  await f.enable()
+  f.time+=hour
+  let release, clicked = false
+  f.app.chat.process=async (j,day,check,reserve)=>{
+    await new Promise(resolve=>{release=resolve})
+    reserve()
+    clicked=true
+  }
+  const running=f.app.tick()
+  assert.equal(await f.app.action('pauseAll'),1)
+  release()
+  assert.equal((await running).kind,'paused')
+  assert.equal(clicked,false)
+  const after=f.boot().status().jobs[0]
+  assert.ok(after.checked && !after.enabled && !after.today)
+})
+test('空列表没有可启动项，拒绝空列表试运行及纯零宽文案',async t=>{
+  const {app}=await fixture(t)
+  await app.action('remove',job)
+  await assert.rejects(app.action('checkAll'),/先添加/)
+  assert.equal(await app.action('startAll'),0)
+  assert.equal(await app.action('pauseAll'),0)
+  assert.throws(()=>validate({...job,message:'\u200b'}))
+})

@@ -63,7 +63,9 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
   const editors = all('[data-e2e="msg-input"] [contenteditable="true"], .DraftEditor-root [contenteditable="true"]')
   if (editors.length !== 1) return { waiting: true, error: '找不到唯一的聊天输入框。' }
   const editor = editors[0]
-  const text = el => el.innerText.replaceAll('\xa0', ' ').trim()
+  // The web editor keeps U+200B caret markers even when it is empty.
+  // Preserve internal joiners (e.g. emoji) and all actual draft content.
+  const text = el => el.innerText.replaceAll('\xa0', ' ').replace(/^[\s\u200b]+|[\s\u200b]+$/g, '')
   const nodes = all('[data-e2e="msg-item-content"]')
   const history = nodes.map(el => {
     const msg = prop(el, 'message')

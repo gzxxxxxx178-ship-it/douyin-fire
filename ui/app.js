@@ -1,5 +1,8 @@
 const $ = id => document.getElementById(id)
 const icons = {
+  check: 'M4 12l5 5L20 6',
+  play: 'M6 4v16l13-8Z',
+  pause: 'M8 5v14 M16 5v14',
   users: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4a4 4 0 0 1 0 7.5 M17 15a5 5 0 0 1 5 5v1',
   history: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2',
   chat: 'M21 12a9 9 0 0 1-13 8l-5 1 1-5a9 9 0 1 1 17-4 M8 12h.1 M12 12h.1 M16 12h.1',
@@ -76,26 +79,51 @@ function sendOnce(j, day) {
   dialog.onclose = () => { input.value = '' }
   dialog.showModal()
 }
-function task(j, busy, day) {
+function batchSummary(b) {
+  const prefix = b.running ? '正在检查 ' + (b.completed + 1) + ' / ' + b.total : '已检查 ' + b.completed + ' 位'
+  return prefix + ' · 可发送 ' + b.ready + ' · 今日会跳过 ' + b.skip + ' · 失败 ' + b.failed
+}
+$('check-all').onclick = handler(async () => {
+  $('check-all').disabled = true
+  notify('正在逐一检查所有好友，不会发送消息。')
+  notify(batchSummary(await call('checkAll')))
+})
+$('start-all').onclick = handler(async () => {
+  const count = await call('startAll')
+  notify('已启动 ' + count + ' 项定时计划，未通过试运行的保持暂停。')
+})
+$('pause-all').onclick = handler(async () => {
+  const count = await call('pauseAll')
+  notify('已暂停 ' + count + ' 项定时计划。')
+})
+function task(j, busy, day, checking) {
   const box = element('article','','job')
   const title = element('div','','row')
   title.append(element('strong', j.name), element('time', j.time))
   const actions = element('div','','actions')
   const state = j.enabled ? j.next + ' ' + j.time + ' 执行' : j.checked ? '已暂停' : '待试运行'
-  const toggle = () => call('toggle', { id:j.id, enabled:!j.enabled })
-  actions.append(element('span', state, 'state' + (j.enabled ? ' live' : '')),
-    button(j.today ? '今日已处理' : '发送一次','plain', () => sendOnce(j, day), busy || j.today),
+  const toggle = enabled => call('toggle', { id:j.id, enabled })
+  title.insertBefore(element('span',state,'state' + (j.enabled ? ' live' : '')),title.lastChild)
+  actions.append(
     button('试运行','soft',async () => {
       notify('正在检查会话，不会发送消息…')
       notify((await call('check',{id:j.id})).detail)
     }, busy),
-    button(j.enabled ? '暂停' : '启用', j.enabled ? 'plain' : 'primary', () => j.enabled ? toggle() :
+    button('启动','primary', () =>
       ask('开启每日自动发送？', '好友 · ' + j.name + '\n北京时间 · ' + j.time + '\n消息 · ' + j.message +
         '\n' + (j.skip ? '当天自己发过就跳过。' : '即使当天聊过也会发送。') +
-        '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启用',toggle), busy || !j.checked),
+        '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启动',() => toggle(true)), busy || !j.checked || j.enabled),
+    button('暂停','plain', () => toggle(false), !j.enabled),
+    button(j.today ? '今日已处理' : '发送一次','plain', () => sendOnce(j, day), busy || j.today),
     button('编辑','plain', () => edit(j),busy),
     button('删除','remove', () => ask('删除这项计划？','将停止给「'+j.name+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
-  box.append(title, element('p', j.message), element('p', j.skip ? '当天已发则跳过' : '每天固定发送'), actions)
+  const message = element('p',j.message,'message')
+  message.append(element('small',j.skip ? '当天已发则跳过' : '每天固定发送'))
+  box.append(title, message)
+  const last = j.lastCheck
+  if (checking === j.id) box.append(element('p','正在试运行…','result running'))
+  else if (last) box.append(element('p',last.day.slice(5) + ' ' + last.time + ' · ' + last.detail,'result ' + last.result))
+  box.append(actions)
   return box
 }
 function log(entry) {
@@ -119,10 +147,17 @@ async function refresh() {
   $('warning').textContent = '调度已停止，请检查本地磁盘或配置后重启。'
   $('total').textContent = s.jobs.length
   $('active').textContent = s.jobs.filter(j => j.enabled).length
+  const eligible = s.jobs.filter(j => j.checked && !j.enabled).length
+  $('batch').hidden = !s.jobs.length
+  $('check-all').disabled = s.busy || s.fault
+  $('start-all').disabled = s.busy || s.fault || !eligible
+  $('pause-all').disabled = !s.jobs.some(j => j.enabled)
+  $('progress').textContent = s.batch ? batchSummary(s.batch) :
+    '共 ' + s.jobs.length + ' 位 · 可启动 ' + eligible + ' 位 · 待检查 ' + s.jobs.filter(j => !j.checked).length + ' 位'
   $('done').textContent = s.jobs.filter(j => j.today).length
   $('empty').hidden = !!s.jobs.length
   $('nolog').hidden = !!s.logs.length
-  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day)))
+  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
 function edit(job) {

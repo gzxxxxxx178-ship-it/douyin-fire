@@ -11,7 +11,7 @@
 <body>
 <header><nav>
   <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#ff653e" d="M12 0c9 4 13 11 13 16 2-1 3-4 3-5 10 18-5 25-12 25C4 36-4 23 5 13c0 4 2 5 2 5C7 11 16 8 12 0Z"/><path fill="#ffdb91" d="M16 34c-10-2-5-10-1-15 0 3 1 4 4 5 3 4 3 8-3 10"/></svg>拾火</div>
-  <span class="sub">抖音续火助手 · 0.1.2</span>
+  <span class="sub">抖音续火助手 · 0.2.0</span>
   <span class="spacer"></span>
   <span class="clock" id="clock"></span>
   <button id="open" class="plain"><i data-icon="external"></i>打开抖音聊天</button>
@@ -28,6 +28,15 @@
   <div class="columns">
     <section class="card">
       <div class="head"><h2><i data-icon="users"></i>好友计划</h2><button class="primary" id="add"><i data-icon="plus"></i>添加好友</button></div>
+      <div class="batch" id="batch" hidden>
+        <div class="actions">
+          <button class="soft" id="check-all"><i data-icon="check"></i>全部试运行</button>
+          <button class="primary" id="start-all"><i data-icon="play"></i>一键启动</button>
+          <button class="plain" id="pause-all"><i data-icon="pause"></i>一键暂停</button>
+        </div>
+        <p id="progress" role="status"></p>
+        <small>试运行不会发消息，可能标记已读。一键启动将直接开启已通过检查的每日计划。</small>
+      </div>
       <div id="jobs"></div>
       <div class="empty" id="empty">
         <div class="emptyicon"><i data-icon="chat"></i></div>
