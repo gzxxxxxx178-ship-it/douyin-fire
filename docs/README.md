@@ -16,6 +16,8 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 管理页测试注入自启动设置，避免改动实际登录项。待机测试用固定的北京时间和模拟页面覆盖晚开机、临时断网、已聊跳过、重启去重与跨日场景。不要用实际 Windows 启动文件夹作为自动化测试目录。
 
+只改发送时间的回归可运行 `node --test tests/resilience.test.js tests/recovery-ui.test.js`。测试使用临时目录、固定时钟及拦截网络请求的无头 Edge。先验证保存、取消、表单过期、暂停及当日锁，再让管理页定时器实际触发，在待机下核对另一项已聊计划。重复进入待机应无多余输入和发送。发布前仍需运行完整的 `npm test`。
+
 正式使用时打开 `Shihuo.exe` 或 `Shihuo-Standby.exe`。开发调试仍可用 `npm start` 或 `node src/main.js --standby`，这两个命令会保留终端。以上入口都会读取本机计划，可能触发当天到期的真实任务。不要用正式入口做回归。
 
 ## 验证托盘长提示

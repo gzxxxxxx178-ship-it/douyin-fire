@@ -28,6 +28,140 @@ function request(app) {
   return {...confirmed,revision:state.revision,ids:state.jobs.filter(j=>j.missed).map(j=>j.id)}
 }
 
+test('启用后只改时间，已过和刚到的计划都能当日补发，重启仍查重且只执行一次',async t=>{
+  const lastCheck={day,time:'08:15',result:'ready'}
+  const f=fixture(t,[{...job,time:'14:00',lastCheck},{...second,start:'2000-04-02'}])
+  const calls=[]
+  f.chat.process=async (j,date,check,reserve)=>{
+    calls.push([j.id,date,j.skip,check])
+    if(j.id===second.id && j.skip) return 'skip'
+    reserve()
+    return 'sent'
+  }
+  await f.app.action('save',{...job,name:'其他名字'})
+  await f.app.action('save',{...second,time:'11:30'})
+  const app=f.boot()
+  const state=app.status()
+  assert.deepEqual(state.jobs.map(j=>j.id),[job.id,second.id])
+  assert.ok(state.jobs.every(j=>j.enabled && j.checked && j.missed && j.next==='今天' && !j.skip))
+  assert.equal(state.jobs[0].name,job.name)
+  assert.deepEqual(state.jobs[0].lastCheck,lastCheck)
+  assert.equal(progress(app).waiting,2)
+  assert.equal(calls.length,0)
+  assert.equal((await app.tick()).kind,'sent')
+  assert.equal((await app.tick()).kind,'skip')
+  assert.ok(app.status().jobs.every(j=>j.today && !j.missed))
+  await app.action('save',{...job,time:'09:12'})
+  await app.action('save',{...second,time:'09:12'})
+  assert.equal(await f.boot().tick(),undefined)
+  assert.deepEqual(calls,[[job.id,day,true,false],[second.id,day,true,false]])
+  f.time+=86400000
+  const tomorrow=f.boot()
+  await tomorrow.tick()
+  await tomorrow.tick()
+  assert.deepEqual(calls.slice(2),[[job.id,'2000-04-02',false,false],[second.id,'2000-04-02',false,false]])
+})
+
+test('时间改到今天稍后会等待新时间，原先明天开始的计划也可改到今天，原样保存不重排',async t=>{
+  const f=fixture(t,[{...job,start:'2000-04-02'},second])
+  const {app}=f
+  await app.action('save',job)
+  assert.deepEqual(app.data.jobs,[{...job,start:'2000-04-02'},second])
+  await app.action('save',{...second,time:'16:05'})
+  await app.action('save',{...job,time:'16:05'})
+  assert.deepEqual(app.data.jobs.map(j=>j.id),[job.id,second.id])
+  assert.equal(progress(app).when,'16:05')
+  assert.equal(await app.tick(),undefined)
+  f.time=Date.parse(day+'T16:05:00+08:00')
+  f.chat.process=async (j,date,check,reserve)=>{reserve();return 'sent'}
+  assert.equal((await f.boot().tick()).kind,'sent')
+  assert.equal((await f.boot().tick()).kind,'sent')
+  assert.equal(await f.boot().tick(),undefined)
+})
+
+test('改时保留暂停、已聊和待核对，不能靠改时跳过试运行或恢复暂停',async t=>{
+  const paused={...job,id:'0:1:11:33',enabled:false,suspended:true}
+  const unchecked={...job,id:'0:1:11:44',enabled:false,checked:false,start:''}
+  const f=fixture(t,[{...job,pendingDay:day},{...second,seenSent:day},paused,unchecked],{[job.id]:day})
+  for(const j of f.app.data.jobs) await f.app.action('save',{...j,time:'09:25',enabled:true,checked:true,start:day})
+  const app=f.boot()
+  assert.equal((await app.tick()).kind,'skip')
+  assert.equal(await app.tick(),undefined)
+  const [pending,seen,off,newPlan]=app.status().jobs
+  assert.ok(pending.uncertain && !pending.missed)
+  assert.ok(seen.today && seen.lastRun.kind==='skip')
+  assert.ok(off.suspended && off.checked && !off.enabled && !off.missed)
+  assert.ok(!newPlan.checked && !newPlan.enabled)
+  assert.equal(progress(app).uncertain,1)
+  assert.equal(progress(app).skip,1)
+})
+
+test('改文案或跳过规则仍需重新试运行，过期的编辑不能意外启用当天补发',async t=>{
+  const {app}=fixture(t,[job,second])
+  const preview={day,revision:app.revision}
+  await assert.rejects(app.action('save',{...job,time:'11:30',preview:{...preview,due:false}}),/已到/)
+  await app.action('save',{...job,time:'09:00',skip:true})
+  await assert.rejects(app.action('save',{...second,time:'09:00',preview}),/重新/)
+  await assert.rejects(app.action('save',{...second,time:'09:00',preview:{day:'2000-03-31',revision:app.revision}}),/重新/)
+  await app.action('save',{...second,time:'09:00',message:'新文案'})
+  assert.ok(app.data.jobs.every(j=>!j.enabled && !j.checked))
+  assert.equal(await app.tick(),undefined)
+})
+
+test('改时补发进入发送阶段后结果不明，改到更早或重启都保留当日锁',async t=>{
+  const f=fixture(t,[{...job,time:'15:00'}])
+  let attempts=0
+  f.chat.process=async (j,date,check,reserve)=>{
+    attempts++
+    reserve()
+    throw new Error('模拟回显超时')
+  }
+  const {app}=f
+  await app.action('save',job)
+  assert.ok((await app.tick()).uncertain)
+  await app.action('save',{...job,time:'08:45'})
+  const restored=f.boot()
+  assert.equal(await restored.tick(),undefined)
+  const plan=restored.status().jobs[0]
+  assert.ok(plan.uncertain && plan.today && !plan.missed && plan.skipBatch && !plan.enabled)
+  assert.equal(attempts,1)
+})
+
+test('改时后的补发遵守登录冻结、断网退避和跨日规则',async t=>{
+  const f=fixture(t,[{...job,time:'15:00'}])
+  const {app}=f
+  app.persist(s=>{s.loginHold=true})
+  await app.action('save',job)
+  assert.equal(await app.tick(),undefined)
+  f.chat.verifyLogin=async()=>{}
+  await app.action('recoverLogin',confirmed)
+  let calls=0
+  f.chat.process=async j=>{calls++;assert.equal(j.skip,true);throw new NetworkUnavailable()}
+  assert.equal((await app.tick()).kind,'deferred')
+  assert.equal(await app.tick(),undefined)
+  f.time=Date.parse('2000-04-02T00:01:00+08:00')
+  assert.equal(await app.tick(),undefined)
+  assert.equal(calls,1)
+  assert.equal(progress(app).when,job.time)
+})
+
+test('从统一暂停恢复后改时间，已聊记录只跳过当天，不再误报手动遗漏',async t=>{
+  const f=fixture(t,[{...job,skip:true,lastCheck:{day,result:'skip'}}])
+  const {app}=f
+  await app.action('pauseAll')
+  await app.action('resumeTimed')
+  assert.equal(app.status().jobs[0].resumedDay,day)
+  await app.action('save',{...job,skip:true,time:'09:20'})
+  const current=app.status().jobs[0]
+  assert.equal(current.resumedDay,undefined)
+  assert.ok(current.enabled && !current.missed && current.skipBatch)
+  assert.equal((await app.tick()).kind,'skip')
+  assert.equal(await f.boot().tick(),undefined)
+  f.time+=86400000
+  const next=f.boot().status().jobs[0]
+  assert.ok(next.missed && !next.skipBatch)
+})
+
 test('断网按 1、2、5、10 分钟退避，联网提前恢复，跨日重置',async t=>{
   const f=fixture(t), app=f.app
   let attempts=0

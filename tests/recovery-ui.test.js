@@ -63,6 +63,71 @@ test('无头管理页统计及遗漏预览、取消和补发，复查新消息�
     assert.equal(await app.service.tick(),undefined)
   } finally {await app.context.close()}
 })
+test('无头管理页改时间，正常调度自动补发，转入待机后复查已聊并持久化去重',{timeout:55000},async t=>{
+  const dir=fixture(t,{jobs:[{...job,time:'16:00'},{...other,time:'17:00',start:'2000-04-02'}]})
+  const actions=[]
+  let visits=0
+  const configure=async ctx=>{
+    await ctx.clock.setFixedTime(new Date(time))
+    ctx.on('console',m=>{if(/^(send|input):/.test(m.text())) actions.push(m.text())})
+    await ctx.route('**/*',route=>{
+      if(route.request().url()!==CHAT) return route.abort()
+      visits++
+      return route.fulfill({contentType:'text/html',body:html.replace("if(mode==='skip')","if(current===ids[0])")})
+    })
+  }
+  const app=await start(dir,{headless:true,configure})
+  const p=app.panel
+  const edit=name=>p.locator('.job').filter({hasText:name}).getByRole('button',{name:'编辑'}).click()
+  try {
+    app.service.now=()=>time
+    p.setDefaultTimeout(9000)
+    await p.reload()
+    await edit('甲')
+    await p.locator('#time').fill('13:00')
+    assert.match(await p.locator('#hint').textContent(),/今天 13:00/)
+    await p.locator('#time').fill('09:25')
+    await p.locator('#skip').check()
+    assert.match(await p.locator('#hint').textContent(),/重新试运行/)
+    await p.locator('#skip').uncheck()
+    assert.match(await p.locator('#hint').textContent(),/没发过才会补发/)
+    assert.equal(await p.locator('#save').textContent(),'保存并补发')
+    for(const width of [320,1176]) {
+      await p.setViewportSize({width,height:850})
+      assert.ok(await p.locator('#edit').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    }
+    await p.locator('#edit').screenshot({path:'test-results/retime.png',animations:'disabled'})
+    await p.locator('#cancel').click()
+    assert.equal(app.service.data.jobs[0].time,'16:00')
+    assert.deepEqual(actions,[])
+    await edit('甲')
+    await p.locator('#time').fill('09:25')
+    await p.locator('#save').click()
+    await p.locator('#edit').waitFor({state:'hidden'})
+    // Exercise the actual panel timer, without calling tick or a manual send.
+    await p.locator('.stat.sent b').filter({hasText:'1'}).waitFor({timeout:25000})
+    assert.equal(visits,1)
+    await edit('甲')
+    await p.locator('#time').fill('08:00')
+    assert.match(await p.locator('#hint').textContent(),/不会重复发送/)
+    await p.locator('#cancel').click()
+    await edit('乙')
+    await p.locator('#time').fill('09:25')
+    await p.locator('#save').click()
+    await p.locator('#edit').waitFor({state:'hidden'})
+    assert.ok(app.service.status().jobs[1].missed)
+  } finally {await app.context.close();await app.closed}
+  for(let i=0;i<2;i++) {
+    const ctrl=new AbortController()
+    await standbyLoop(dir,ctrl.signal,{configure,now:()=>time,wait:async()=>ctrl.abort()})
+  }
+  const saved=storage(dir,()=>time).load()
+  assert.equal(visits,2)
+  assert.deepEqual(actions,['input:模拟问候','send:0:1:11:22:模拟问候'])
+  assert.deepEqual(saved.jobs.map(j=>j.lastRun?.kind),['sent','skip'])
+  assert.ok(saved.jobs.every(j=>saved.days[j.id]===day && j.enabled && j.checked && !j.skip))
+})
+
 test('登录过期时只打开一次聊天页，错误账号不会恢复，原账号复核后跳过已聊',{timeout:40000},async t=>{
   const dir=fixture(t,{jobs:[job,other]})
   let mode='login',pages=0

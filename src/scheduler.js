@@ -255,16 +255,46 @@ export class Scheduler {
         const target = existing || this.binding
         requireThat(target && target.id === input.id, '请先读取当前单聊。')
         const job = validate({ ...input, id: target.id, name: target.name })
+        const {day,time} = clock(this.now())
+        if (input.preview) requireThat(existing && input.preview.day===day && input.preview.revision===this.revision,
+          '计划或日期已变化，请重新打开编辑。')
+        const sameContent = existing && existing.message===job.message && existing.skip===job.skip
+        const retimed = sameContent && existing.time!==job.time
+        const active = retimed && existing.enabled && existing.checked
+        if (active && input.preview && job.time<=time) requireThat(input.preview.due===true,
+          '已到新的发送时间，请核对补发提示后重新保存。')
+        if (sameContent && !retimed) {
+          this.binding = null
+          return 'unchanged'
+        }
         this.persist(s => {
-          s.jobs = s.jobs.filter(j => j.id !== job.id)
-          s.jobs.push({ ...job, enabled: false, start: '', checked: false,
-            retryDay:existing?.retryDay, pendingDay:existing?.pendingDay, seenSent:existing?.seenSent,
-            lastRun:existing?.lastRun, loginRequired:existing?.loginRequired })
+          const index = s.jobs.findIndex(j => j.id===job.id)
+          if (retimed) {
+            // Preserve the original trial and all daily guards. Only a real
+            // edit of an active plan can move tomorrow's start back to today.
+            const entry = s.jobs[index]
+            entry.time = job.time
+            if (active) {
+              if (entry.start>day) entry.start=day
+              entry.verifyDay=day
+              delete entry.resumedDay
+            }
+          } else {
+            const plan = { ...job, enabled: false, start: '', checked: false,
+              retryDay:existing?.retryDay, pendingDay:existing?.pendingDay, seenSent:existing?.seenSent,
+              lastRun:existing?.lastRun, loginRequired:existing?.loginRequired }
+            if (existing) s.jobs[index]=plan
+            else s.jobs.push(plan)
+          }
           s.jobs.sort((a,b) => a.time.localeCompare(b.time))
         })
         this.binding = null
         this.batch = null
-        return
+        if (!retimed) return 'check'
+        if (!active) return 'paused'
+        if (this.data.days[job.id]===day || seenToday(existing,day)) return 'protected'
+        if (this.data.loginHold) return 'login'
+        return job.time<=time ? 'due' : 'scheduled'
       }
       requireThat(existing, '找不到这项任务。')
       if (op === 'check') {

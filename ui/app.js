@@ -22,7 +22,7 @@ function element(tag, text, css = '') {
   el.textContent = text
   return el
 }
-let timer, target, previous
+let timer, target, previous, editPreview, beijingTime
 function notify(message) {
   clearTimeout(timer)
   $('toast').textContent = message
@@ -172,7 +172,9 @@ $('pause-all').onclick = handler(async () => {
   const count = await call('pauseAll')
   notify('已暂停 ' + count + ' 项定时计划。')
 })
-function task(j, busy, day, checking, sending,loginHold) {
+function task(j, stateInfo, sending) {
+  const {day,checking,loginHold}=stateInfo
+  const busy=stateInfo.busy || stateInfo.fault
   const box = element('article','','job')
   const title = element('div','','row')
   title.append(element('strong', j.name), element('time', j.time))
@@ -194,10 +196,11 @@ function task(j, busy, day, checking, sending,loginHold) {
       () => toggle(false), !j.enabled && !j.suspended && j.missedDay!==day),
     button(j.uncertain ? '待核对' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
       'plain', () => sendOnce(j, day), busy || j.today || loginHold),
-    button('编辑','plain', () => edit(j),busy),
+    button('编辑','plain', () => edit(j,stateInfo),busy),
     button('删除','remove', () => ask('删除这项计划？','将停止给「'+j.name+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
   const message = element('p',j.message,'message')
-  message.append(element('small',j.skip ? '当天已发则跳过' : '每天固定发送'))
+  message.append(element('small',j.skip ? '当天已发则跳过' :
+    j.enabled && j.verifyDay===day ? '今天查重，明起固定发送' : '每天固定发送'))
   box.append(title, message)
   const last = j.lastCheck
   if (checking === j.id) box.append(element('p',sending ? '正在检查并发送…' : '正在试运行…','result running'))
@@ -248,6 +251,7 @@ function overview(s) {
     : '计划已保存，自动备份未能更新。请检查本机磁盘和目录权限。'
 }
 function render(s) {
+  beijingTime=s.time
   const stamp = JSON.stringify([s.revision,s.day,s.busy,s.fault,s.batch,s.checking,s.summary,s.retryAt])
   if (stamp === previous) return
   previous = stamp
@@ -286,7 +290,7 @@ function render(s) {
     '共 ' + s.jobs.length + ' 位 · 可启动 ' + eligible + ' 位 · 待检查 ' + s.jobs.filter(j => !j.checked).length + ' 位'
   $('empty').hidden = !!s.jobs.length
   $('nolog').hidden = !!s.logs.length
-  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking,sending,s.loginHold)))
+  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s,sending)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
 async function showUpdate(action) {
@@ -339,19 +343,44 @@ async function updateStartup(action) {
   }
 }
 $('startup').onclick = ()=>updateStartup($('startup').getAttribute('aria-checked') === 'true' ? 'disable' : 'enable')
-function edit(job) {
+function editHint() {
+  if (!editPreview) return
+  const time=$('time').value
+  const changed=$('message').value.trim()!==target.message || $('skip').checked!==target.skip
+  const due=time && time<=beijingTime
+  editPreview.due=!!due
+  let hint, label='保存计划'
+  if (changed) hint='修改文案或跳过规则后，计划会暂停。请重新试运行并启动。'
+  else if (!time || time===target.time) hint='只改时间会保留当前开关和试运行结果。'
+  else if (!target.enabled) hint='保存后仍会暂停，不会自动补发。'
+  else if (target.uncertain) hint='今天的发送结果待核对。改时间不会再次发送。'
+  else if (target.skipBatch) hint='今天已处理或已发过，不会重复发送。明天按新时间执行。'
+  else if (editPreview.loginHold) hint='验证登录后按新时间执行。若今天已到点，会先查重再补发。'
+  else if (due) {
+    hint='新时间已到。'+(target.skip ? '保存后会核对聊天记录' : '固定发送也会先查重')+'，确认今天没发过才会补发。'
+    label='保存并补发'
+  } else hint='今天 '+time+' 执行，已发过会跳过。明天起沿用原来的跳过规则。'
+  $('hint').className=''
+  $('hint').textContent=hint
+  $('save').textContent=label
+}
+$('form').oninput=editHint
+function edit(job,s) {
   target = job
+  editPreview = job ? {day:s.day,revision:s.revision,loginHold:s.loginHold} : null
   $('form').reset()
   $('link').hidden = !!job
   $('heading').textContent = job ? '编辑计划' : '添加好友'
   $('who').textContent = job ? job.name : '尚未选择好友'
   $('save').disabled = !job
+  $('save').textContent = '保存计划'
   $('hint').textContent = '保存后计划将暂停，需要先试运行。'
   $('hint').className = ''
   if (job) {
     $('message').value = job.message
     $('time').value = job.time
     $('skip').checked = job.skip
+    editHint()
   }
   $('edit').showModal()
 }
@@ -373,9 +402,18 @@ $('bind').onclick = handler(async () => {
 })
 $('form').onsubmit = handler(async () => {
   if (!target) throw new Error('请先读取单聊。')
-  await call('save', {id:target.id, message:$('message').value, time:$('time').value, skip:$('skip').checked})
+  const result=await call('save', {id:target.id, message:$('message').value, time:$('time').value,
+    skip:$('skip').checked, preview:editPreview})
   $('edit').close()
-  notify('计划已保存。请先试运行，不会发出消息。')
+  notify({
+    check:'计划已保存。请先试运行，不会发出消息。',
+    unchanged:'计划没有变化。',
+    paused:'时间已更新。计划保持暂停。',
+    protected:'时间已更新。今天不会重复发送。',
+    login:'时间已更新。请验证登录后恢复定时。',
+    due:'已加入今天的补发队列。核对后可在执行记录中查看结果。',
+    scheduled:'今天起按新时间执行，已发过会自动跳过。'
+  }[result])
 })
 let inFlight, dirty = false
 function refresh() {
@@ -395,7 +433,9 @@ function syncClock() {
   clearTimeout(minuteTimer)
   const now = Date.now()
   const stamp = new Date(now + 8 * 3600000).toISOString()
-  $('clock').textContent = '北京时间  ' + stamp.slice(11,16)
+  beijingTime=stamp.slice(11,16)
+  $('clock').textContent = '北京时间  ' + beijingTime
+  if ($('edit').open) editHint()
   if (calendarDay !== stamp.slice(0,10)) {
     calendarDay = stamp.slice(0,10)
     refresh()
