@@ -3,7 +3,7 @@ import { LoginRequired, NetworkUnavailable, Notice, requireThat } from './domain
 export const CHAT = 'https://www.douyin.com/chat'
 
 // Runs inside the chat tab. Only identity, eligibility and result flags leave the page.
-function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
+function inspect({ op, id, ids, message, skip, day, before, clickRow, owner }) {
   if (location.origin !== 'https://www.douyin.com' || !/^\/chat\/?$/.test(location.pathname)) {
     return { error: '当前页面不是抖音聊天页。' }
   }
@@ -30,6 +30,16 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
       selected: el.matches(active) || !!el.querySelector(active)
     }
   })
+  if (op==='identity' || owner) {
+    // Direct thread identifiers encode two participants. Direction, ordering,
+    // repeated DOM rows and display names are not evidence of who is signed in.
+    const pairs=rows.filter(r=>/^0:1:\d+:\d+$/.test(r.id)).map(r=>r.id.split(':').slice(2))
+    const common=pairs.length>=2 ? pairs[0].filter(x=>pairs.every(pair=>pair.includes(x))) : []
+    const unique=common.length===1 && pairs.every(([a,b])=>a!==b && a!=='0' && b!=='0')
+    if (!unique || (owner && common[0]!==owner)) return {identityError:true}
+    if (op==='identity') return {owner:common[0],known:!ids.length || rows.some(r=>ids.includes(r.id))}
+    if (id && !id.split(':').slice(2).includes(owner)) return {identityError:true}
+  }
   if (op==='verify') return {known:rows.some(r=>ids.includes(r.id))}
   const selected = rows.filter(r => r.selected)
   const row = selected[0]
@@ -132,8 +142,15 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
   return { ready: true }
 }
 
+function identityError() {
+  const error=new LoginRequired()
+  error.message='账号不匹配或无法确认身份。请登录原账号，并在最近列表显示至少两位不同好友的单聊。'
+  return error
+}
+
 async function read(page, args) {
   const result = await page.evaluate(inspect, args)
+  if (result.identityError) throw identityError()
   if (result.login) throw new LoginRequired()
   if (result.error) throw new Notice(result.error)
   return result
@@ -141,16 +158,17 @@ async function read(page, args) {
 
 // Virtualized lists can replace or reorder rows during a click. Resolve the
 // conversation ID again for each attempt and never reuse a numeric row index.
-async function selectChat(page, id) {
+async function selectChat(page, id, owner) {
   let attempts = 0
   let blocked = false
   let count = 0
   for (let step = 0; step < 36 && attempts < 3; step++) {
-    const handle = await page.evaluateHandle(inspect, { op: 'locate', id, clickRow: attempts === 2 })
+    const handle = await page.evaluateHandle(inspect, { op: 'locate', id, owner, clickRow: attempts === 2 })
     try {
       const element = handle.asElement()
       if (!element) {
         const state = await handle.jsonValue()
+        if (state.identityError) throw identityError()
         if (state.login) throw new LoginRequired()
         if (state.selected) return
         if (state.error && step >= 3) throw new Notice(state.error)
@@ -169,7 +187,7 @@ async function selectChat(page, id) {
     } finally { await handle.dispose() }
     for (let poll = 0; poll < 12; poll++) {
       await page.waitForTimeout(200)
-      const state = await read(page, { op: 'selected', id })
+      const state = await read(page, { op: 'selected', id, owner })
       if (state.matched) return
       count = state.count
     }
@@ -186,6 +204,7 @@ async function waitForChat(page, args) {
   for (let i = 0; i < 25; i++) {
     await page.waitForTimeout(300)
     const result = await page.evaluate(inspect, { ...args, op:'probe' })
+    if (result.identityError) throw identityError()
     if (result.login) throw new LoginRequired()
     if (result.error && !result.waiting) throw new Notice(result.error)
     if (result.skip || (result.ready && ready)) return result
@@ -219,7 +238,7 @@ async function loadChat(page) {
 }
 
 export class Douyin {
-  constructor(context) { this.context = context }
+  constructor(context,owner) { this.context = context; this.owner=owner }
   async open() {
     if (!this.tab || this.tab.isClosed()) {
       this.tab = await this.context.newPage()
@@ -231,9 +250,23 @@ export class Douyin {
   }
   async current() {
     requireThat(this.tab && !this.tab.isClosed(), '请先打开抖音聊天并选中好友。')
-    return read(this.tab, {op:'bind'})
+    return read(this.tab, {op:'bind',owner:this.owner})
+  }
+  async identity(ids=[]) {
+    const page=await this.context.newPage()
+    try {
+      await loadChat(page)
+      for(let i=0;i<10;i++) {
+        const state=await page.evaluate(inspect,{op:'identity',ids,owner:this.owner})
+        if (state.login) throw new LoginRequired()
+        if (state.owner && state.known) return state.owner
+        await page.waitForTimeout(250)
+      }
+      throw identityError()
+    } finally {await page.close().catch(()=>{})}
   }
   async verifyLogin(ids) {
+    if (this.owner || !ids.length) return this.identity(ids)
     const page=await this.context.newPage()
     try {
       await loadChat(page)
@@ -247,10 +280,10 @@ export class Douyin {
   }
   async process(job, day, check, reserve) {
     const page = await this.context.newPage()
-    const args = { id: job.id, day, skip: job.skip }
+    const args = { id: job.id, day, skip: job.skip, owner:this.owner }
     try {
       await loadChat(page)
-      await selectChat(page, job.id)
+      await selectChat(page, job.id,this.owner)
       const probe = await waitForChat(page, args)
       if (probe.skip) return 'skip'
       if (check) return 'ready'

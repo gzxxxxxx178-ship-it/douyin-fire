@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
 
 internal sealed class Tray : ApplicationContext
 {
@@ -110,8 +110,9 @@ internal sealed class Tray : ApplicationContext
     {
         string text;
         switch (kind) {
-            case "login": text = "定时队列已暂停。请在管理页重新登录，再选择验证登录并恢复。"; break;
+            case "login": text = "相关账号已暂停。请在账号管理中切换到该账号，重新登录并验证恢复。"; break;
             case "stalled": text = "调度长时间无响应。若仍未恢复，拾火会自动重启调度进程。"; break;
+            case "switch": text = "切换失败，已尝试重新打开原账号。请检查目标账号的浏览器资料。"; break;
             case "control": text = "定时开关未更新。请等待当前操作完成，检查后重试。"; break;
             case "restored": text = "配置已从本机备份恢复。计划已暂停，今天不会重复执行，请核对设置。"; break;
             case "backup": text = "计划备份未能更新。请检查本机磁盘和写入权限。"; break;
@@ -230,8 +231,8 @@ internal sealed class Tray : ApplicationContext
             if(parts.Length!=4 || parts[1].Length!=7 || parts[1].Trim('0','1').Length!=0 ||
                 !int.TryParse(parts[2],out failed) || !int.TryParse(parts[3],out uncertain)) return;
             var flags=parts[1];
-            pause.Enabled=flags[0]=='1' && flags[4]=='0';
-            resume.Enabled=flags[1]=='1' && flags[4]=='0' && flags[3]=='0';
+            pause.Enabled=flags[0]=='1';
+            resume.Enabled=flags[1]=='1';
             SetIssues(flags,failed,uncertain);
             WatchNetwork(flags[2]=='1');
             return;

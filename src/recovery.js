@@ -5,7 +5,7 @@ export async function recoverLogin(service,input) {
   requireThat(service.data.loginHold && input.confirmed===true && input.day===day,'请重新确认恢复定时。')
   const active=service.data.jobs.filter(j=>j.enabled && j.checked)
   const ids=(active.length ? active : service.data.jobs).map(j=>j.id)
-  if (ids.length) await service.chat.verifyLogin(ids)
+  await service.chat.verifyLogin(ids)
   requireThat(!service.closing && clock(service.now()).day===day,'日期或窗口已变化，请重新确认。')
   service.resetNetwork()
   service.persist(s=>{

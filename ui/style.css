@@ -190,3 +190,16 @@ select,textarea{font:inherit;color:inherit;background:white;border:1px solid #de
 .daily progress::-webkit-progress-value{background:#28926a;border-radius:6px}
 [data-theme=dark] .daily progress::-webkit-progress-value{background:var(--ok)}
 [data-theme=dark] .slot .dot{box-shadow:none}
+
+.account-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}
+.account-bar+.hero{margin-top:14px}
+.account-bar select{max-width:min(42vw,280px);font-weight:600;font-size:14px}
+#account-open{margin-left:auto}
+.swatch{display:inline-block;flex:none;width:11px;height:11px;border-radius:50%;background:var(--orange)}
+.swatch.blue{background:#438cdb}.swatch.purple{background:#9363cb}.swatch.green{background:#249d79}.swatch.rose{background:#d95883}
+#accounts{width:min(94vw,620px)}
+#account-list article{border-top:1px solid var(--line);margin-top:18px;padding-top:16px;overflow-wrap:anywhere}
+#account-list .swatch{margin-right:9px}
+#account-list button{font-size:13px;padding:0 11px;height:34px}
+#account-note,#account-error{color:var(--orange);font-weight:600}
+@media(max-width:600px){#account-state{order:4;width:100%}#accounts{padding:18px}.account-bar{gap:6px}}

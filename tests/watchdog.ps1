@@ -31,7 +31,7 @@ try {
     $null=New-Item -ItemType Directory -Path "$work/runtime"
     Copy-Item -LiteralPath "$root/runtime/node.exe" -Destination "$work/runtime"
   }
-  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.8.0'} | ConvertTo-Json | Set-Content "$work/Shihuo/updates.json"
+  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.9.0'} | ConvertTo-Json | Set-Content "$work/Shihuo/updates.json"
   # First launch of the disposable worker only. Simulate a blocked event loop.
   $fixture=@'
 import {existsSync as exists,writeFileSync as mark} from 'node:fs'

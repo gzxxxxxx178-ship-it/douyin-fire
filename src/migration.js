@@ -41,6 +41,8 @@ function parse(text) {
 export function previewImport(service,text) {
   service.importPreview=null
   const plans=parse(text)
+  const owner=service.chat.owner
+  requireThat(!owner || plans.every(j=>j.id.split(':').slice(2).includes(owner)),'文件含其他账号的会话，未导入任何计划。')
   const existing=new Set(service.data.jobs.map(j=>j.id))
   const jobs=plans.filter(j=>!existing.has(j.id))
   const token=randomUUID(), day=clock(service.now()).day

@@ -39,7 +39,8 @@ function handler(fn) {
     e.preventDefault()
     try { await fn() }
     catch (err) {
-      if ($('edit').open) {
+      if ($('accounts').open) accountNote(err.message)
+      else if ($('edit').open) {
         $('hint').textContent = err.message
         $('hint').className = 'error'
       } else notify(err.message)
@@ -179,7 +180,7 @@ function task(j, stateInfo, sending) {
   const title = element('div','','row')
   title.append(element('strong', friendLabel(j)), element('time', j.time))
   const actions = element('div','','actions')
-  const state = j.enabled ? loginHold?'待登录':j.next+'执行' :
+  const state = j.enabled ? stateInfo.paused?'账号暂停':loginHold?'待登录':j.next+'执行' :
     j.suspended?'统一暂停':j.missedDay===day?'定时失败':j.checked?'已暂停':'待试运行'
   const toggle = enabled => call('toggle', { id:j.id, enabled })
   title.insertBefore(element('span',state,'state' + (j.enabled ? ' live' : '')),title.lastChild)
@@ -195,7 +196,7 @@ function task(j, stateInfo, sending) {
     button(j.suspended?'保持暂停':!j.enabled && j.missedDay===day?'今天不补发':'暂停','plain',
       () => toggle(false), !j.enabled && !j.suspended && j.missedDay!==day),
     button(j.uncertain ? '待核对' : j.importedDay===day ? '今日保护' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
-      'plain', () => sendOnce(j, day), busy || j.today || loginHold),
+      'plain', () => sendOnce(j, day), busy || j.today || loginHold || stateInfo.paused),
     button('编辑','plain', () => edit(j,stateInfo),busy),
     button('删除','remove', () => ask('删除这项计划？','将停止给「'+friendLabel(j)+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
   const message = element('p',j.nextMessage,'message')
@@ -226,7 +227,7 @@ function log(entry) {
 function overview(s) {
   const p=s.summary
   const done=p.sent+p.skip+p.legacy
-  $('next').textContent=p.when
+  $('next').textContent=s.paused?'已暂停':p.when
   $('done').textContent=done
   $('scheduled').textContent=p.total
   $('completion').max=p.total||1
@@ -240,7 +241,7 @@ function overview(s) {
     return item
   }))
   const count=s.jobs.filter(j=>j.missed).length
-  $('send-missed').disabled=!count || s.loginHold || s.fault || s.busy
+  $('send-missed').disabled=!count || s.paused || s.loginHold || s.fault || s.busy
   $('send-missed').querySelector('span').textContent=count?'补发遗漏（'+count+'）':'补发遗漏'
   $('send-missed').title='仅补发今日到期且未处理的计划和发送前失败的定时任务'
   $('login-hold').hidden=!s.loginHold
@@ -254,9 +255,10 @@ function overview(s) {
 }
 function render(s) {
   beijingTime=s.time
-  const stamp = JSON.stringify([s.revision,s.day,s.busy,s.fault,s.batch,s.checking,s.summary,s.retryAt])
+  const stamp = JSON.stringify([s.revision,s.day,s.busy,s.fault,s.batch,s.checking,s.summary,s.retryAt,s.accounts])
   if (stamp === previous) return
   previous = stamp
+  renderAccounts(s.accounts)
   overview(s)
   const date = new Date(s.day + 'T00:00:00Z')
   $('date').textContent = date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'})
@@ -282,7 +284,7 @@ function render(s) {
   $('batch').hidden = !s.jobs.length
   $('check-all').disabled = s.busy || s.fault
   const sending = !!(s.batch?.running && s.batch.sending)
-  $('send-all').disabled = s.busy || s.fault || s.loginHold
+  $('send-all').disabled = s.paused || s.busy || s.fault || s.loginHold
   $('send-all').hidden = sending
   $('stop-batch').hidden = !sending
   $('stop-batch').disabled = !!s.batch?.stopped

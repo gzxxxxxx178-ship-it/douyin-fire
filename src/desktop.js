@@ -36,7 +36,7 @@ export async function claimProfile(dir, wake, bringForward = true) {
 }
 
 export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=false,onPanel,onSleep,configure,trayInput,updater,alert,report}) {
-  let active, controller
+  let active, controller, rollback
   let exiting = false
   const wake = () => {
     if (exiting) return
@@ -89,7 +89,15 @@ export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=f
         controller = undefined
         if (exiting) break
       }
-      active = await start(dir,{headless,configure,allowStandby:true,attach})
+      const open=()=>start(dir,{headless,configure,allowStandby:true,attach})
+      try {active=await open()}
+      catch(error){
+        if(!rollback)throw error
+        rollback()
+        alert?.('switch')
+        active=await open()
+      }
+      rollback=undefined
       if (exiting) {
         await active.context.close()
         break
@@ -98,7 +106,8 @@ export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=f
       onPanel?.(active)
       const requested = await active.closed
       attach()
-      standby = true
+      standby = requested!=='switch'
+      if(!standby)rollback=active.rollback
       active = undefined
       if (!requested && !exiting && input) console.log('panel-closed')
     }

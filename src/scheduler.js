@@ -182,7 +182,7 @@ export class Scheduler {
     }
   }
   async tick() {
-    if (this.closing || this.busy || this.fault) return
+    if (this.closing || this.busy || this.fault || this.blocked?.()) return
     this.lastProgress=performance.now()
     const {day, time} = clock(this.now())
     if (this.data.history && this.historyDay!==day) {
@@ -199,7 +199,7 @@ export class Scheduler {
     this.busy = true
     this.changed()
     try {
-      const target=job.verifyDay===day ? {...job,skip:true} : job
+      const target=job.verifyDay===day || this.forceCheck?.(job,day) ? {...job,skip:true} : job
       if (target.skip && seenToday(target,day)) {
         const detail='今天已经确认发过消息，自动跳过。'
         this.log(job,detail,'skip',true,s=>{

@@ -22,3 +22,6 @@ runtime/
 
 /exports/
 Shihuo-*.json
+
+/accounts/
+/accounts.json*

@@ -1,17 +1,17 @@
 import { exportPlans } from './migration.js'
-import { mkdirSync } from 'node:fs'
+import { Accounts } from './accounts.js'
+import { Fleet } from './fleet.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { runDesktop } from './desktop.js'
 import { updates } from './updates.js'
-import { progress, reporter } from './progress.js'
+import { progress } from './progress.js'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { Douyin } from './chat.js'
-import { Notice, Scheduler, storage } from './scheduler.js'
+import { Notice } from './scheduler.js'
 
 const home = 'https://shihuo.invalid/'
-const assets = new Map([['', 'index.html'], ['style.css','style.css'], ['app.js','app.js'], ['fire.svg','fire.svg'],['management.js','management.js'],['theme.js','theme.js']])
+const assets = new Map([['', 'index.html'], ['style.css','style.css'], ['app.js','app.js'],['accounts.js','accounts.js'], ['fire.svg','fire.svg'],['management.js','management.js'],['theme.js','theme.js']])
 const launcher = fileURLToPath(new URL('../Shihuo.exe',import.meta.url))
 
 export async function loginStartup(action) {
@@ -42,10 +42,12 @@ async function browser(dir, headless, configure) {
   }
 }
 
-export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater, report, attach} = {}) {
-  mkdirSync(dir, {recursive:true})
-  const store = storage(dir)
-  const context = await browser(dir,headless,configure)
+export async function start(root, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater, report, attach} = {}) {
+  const accounts=new Accounts(root)
+  const previous=accounts.data.current
+  const dir=accounts.dir(previous)
+  const launch=(folder,id,hidden=true)=>browser(folder,hidden,configure && (ctx=>configure(ctx,id)))
+  const context=await launch(dir,previous,headless)
   try {
     const panel = context.pages()[0] ?? await context.newPage()
     let standby = false
@@ -53,7 +55,6 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     let pending = false
     // Coalesce a state transition and its log into one invalidation.
     const changed = () => {
-      publish()
       if (pending || standby || panel.isClosed()) return
       pending = true
       setImmediate(() => {
@@ -63,10 +64,10 @@ export async function start(dir, {headless = false, configure, schedule = true, 
         }
       })
     }
-    const service = new Scheduler(store, new Douyin(context), Date.now, changed, alert)
-    const publish=reporter(service,report,!!attach)
-    attach?.(service)
-    publish()
+    const fleet=new Fleet(accounts,{context,launch,changed,alert,report,controls:!!attach})
+    const service=fleet.current
+    attach?.(fleet)
+    fleet.publish()
     // Finish persisting the last result before another scheduler reads the file.
     const operations=new Set()
     function track(promise) {
@@ -74,7 +75,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       return promise.finally(()=>operations.delete(promise))
     }
     const closed = new Promise(resolve => context.once('close',async () => {
-      service.closing=true
+      fleet.close()
       clearTimeout(timer)
       await Promise.allSettled([...operations])
       resolve(standby)
@@ -94,7 +95,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
         return {value:await (input==='check' ? updater.check(true) : updater.status())}
       }
       if (op==='exportPlans') {
-        try { return {value:exportPlans(dir,service.data)} }
+        try { return {value:{...exportPlans(dir,service.data),folder:previous==='main'?'exports':'accounts/'+previous+'/exports'}} }
         catch (error) { return {error:error instanceof Notice ? error.message : '无法导出计划。'} }
       }
       if (op==='showExports') {
@@ -115,16 +116,35 @@ export async function start(dir, {headless = false, configure, schedule = true, 
         finally { settingStartup = false }
       }
       if (op === 'standby') {
-        if (!allowStandby || settingStartup || service.busy || service.fault) return {error:'当前无法待机，请等任务结束后再试。'}
+        if (!allowStandby || settingStartup || fleet.busy || service.fault) return {error:'当前无法待机，请等任务结束后再试。'}
         standby = true
-        service.closing = true
+        fleet.close()
         clearTimeout(timer)
         setImmediate(() => context.close().catch(()=>{}))
         return {}
       }
       try {
+        if(op==='account'){
+          if(settingStartup)throw new Notice('正在更新自启动设置。')
+          await track(fleet.manage(input))
+          if(input.op==='switch'){
+            standby='switch'
+            clearTimeout(timer)
+            setImmediate(()=>context.close().catch(()=>{}))
+          }
+          return {}
+        }
+        if(!['status','open','history'].includes(op) && previous!=='main' && !service.chat.owner)
+          throw new Notice('请先在账号管理中验证身份。')
+        if(!['status','history','pauseAll','stopBatch','cancelImport'].includes(op) &&
+          !(op==='toggle' && !input.enabled) && (fleet.verifying || (fleet.draining && !service.busy)))
+          throw new Notice('后台任务处理中，请稍后重试。')
+        if(accounts.current.paused && ['once','sendMissed','sendAllOnce'].includes(op))
+          throw new Notice('账号已暂停，请先在账号管理中启用。')
         const value = await track(service.action(op,input))
         if (op === 'status') {
+          value.paused=accounts.current.paused
+          value.accounts=fleet.summary()
           value.summary=progress(service,value.jobs)
           value.allowStandby = allowStandby
           value.hasStartup = !!startup
@@ -139,20 +159,20 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     await panel.goto(home)
     await panel.bringToFront()
     const poll = async () => {
-      try { await track(service.drain()) }
+      try { await track(fleet.drain()) }
       catch { service.fault = true; changed() }
-      publish()
-      if (!service.closing && !standby && !service.fault) {
-        timer = setTimeout(poll, nextPoll(service, 10000))
+      fleet.publish()
+      if (!service.closing && !standby) {
+        timer = setTimeout(poll, nextPoll(fleet, 10000))
       }
     }
     if (schedule) timer = setTimeout(poll, 10000)
     panel.on('close', () => {
-      service.closing=true
+      fleet.close()
       clearTimeout(timer)
       context.close().catch(() => {})
     })
-    return {context, panel, service, closed}
+    return {context, panel, service, closed, fleet, rollback:()=>accounts.select(previous)}
   } catch (error) {
     await context.close()
     throw error
@@ -171,26 +191,16 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait,
   const sleep = wait ?? (ms => delay(ms, undefined, {signal:AbortSignal.any([signal,interrupt.signal])}).catch(err=>{
     if (err.name !== 'AbortError') throw err
   }))
-  let context
-  const chat = {async process(...args) {
-    context ??= await browser(dir,true,configure)
-    return new Douyin(context).process(...args)
-  }}
-  const service = new Scheduler(storage(dir,now),chat,now,()=>publish(),alert)
-  const publish=reporter(service,report,!!attach)
-  attach?.(service,()=>interrupt?.abort())
+  const accounts=new Accounts(dir,now)
+  const launch=(folder,id)=>browser(folder,true,configure && (ctx=>configure(ctx,id)))
+  const fleet=new Fleet(accounts,{launch,now,alert,report,controls:!!attach})
+  attach?.(fleet,()=>interrupt?.abort())
   while (!signal.aborted) {
     interrupt=new AbortController()
-    publish()
-    try {
-      await service.drain(signal)
-    } finally {
-      if (context) await context.close()
-      context = undefined
-    }
+    fleet.publish()
+    await fleet.drain(signal)
     if (signal.aborted) break
-    if (service.fault) throw new Notice('待机调度失败。')
-    if (!interrupt.signal.aborted) await sleep(nextPoll(service, 60000 - (now() % 60000)))
+    if (!interrupt.signal.aborted) await sleep(nextPoll(fleet, 60000 - (now() % 60000)))
   }
 }
 

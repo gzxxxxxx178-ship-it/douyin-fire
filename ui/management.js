@@ -63,7 +63,7 @@ $('export-plans').onclick=async()=>{
   $('export-plans').disabled=true
   try {
     const result=await call('exportPlans')
-    $('export-result').textContent='已导出 '+result.count+' 项至 %LOCALAPPDATA%\\Shihuo\\exports\\'+result.name
+    $('export-result').textContent='已导出 '+result.count+' 项至 %LOCALAPPDATA%\\Shihuo\\'+result.folder.replaceAll('/','\\')+'\\'+result.name
     $('show-exports').hidden=false
   } catch(err) { $('export-result').textContent=err.message }
   finally { $('export-plans').disabled=false }

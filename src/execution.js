@@ -9,9 +9,9 @@ export async function run(service, job, mode) {
   const manual = mode === 'once' || bulk
   const day = clock(service.now()).day
   let locked = false
-  const paused = () => !locked && (service.closing || (bulk && service.batch.stopped) ||
+  const paused = () => !locked && (service.closing || (manual && service.blocked?.()) || (bulk && service.batch.stopped) ||
     (mode==='missed' && !missed(service.data.jobs.find(j=>j.id===job.id),service.data,day,clock(service.now()).time)) ||
-    (mode === 'scheduled' && !service.data.jobs.find(j => j.id === job.id)?.enabled))
+    (mode === 'scheduled' && (service.blocked?.() || !service.data.jobs.find(j => j.id === job.id)?.enabled)))
   const reserve = () => {
     requireThat(!paused(), '计划已暂停。')
     requireThat(!locked && !check && clock(service.now()).day === day &&
