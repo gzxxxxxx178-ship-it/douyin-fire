@@ -42,11 +42,13 @@ export function storage(dir) {
 }
 
 export class Scheduler {
-  constructor(store, chat, now = Date.now) {
+  constructor(store, chat, now = Date.now, changed = () => {}) {
     this.store = store
     this.data = store.load()
     this.chat = chat
     this.now = now
+    this.changed = changed
+    this.revision = 0
     this.busy = false
     this.binding = null
     this.fault = false
@@ -56,7 +58,7 @@ export class Scheduler {
   status() {
     const {day, time, tomorrow} = clock(this.now())
     const {jobs, logs, days} = this.data
-    return { day, time, busy: this.busy, fault: this.fault, logs,
+    return { day, time, busy: this.busy, fault: this.fault, logs, revision:this.revision,
       batch: this.batch && {...this.batch}, checking: this.checking,
       jobs: jobs.map(j => ({ ...j, today: days[j.id] === day,
         next: days[j.id] === day || j.start >= tomorrow ? '明天' : '今天' })) }
@@ -66,13 +68,17 @@ export class Scheduler {
     change(next)
     try { this.store.write(next) } catch {
       this.fault = true
+      this.changed()
       throw new Notice('本地写入失败，调度已停止。请检查磁盘并重启。')
     }
     this.data = next
+    this.revision++
+    this.changed()
   }
-  log(job, detail, kind, reserve = false) {
+  log(job, detail, kind, reserve = false, update) {
     const { day, time } = clock(this.now())
     this.persist(s => {
+      update?.(s)
       if (reserve) s.days[job.id] = day
       if (s.logs[0]?.pendingFor === job.id && kind !== 'check') s.logs.shift()
       s.logs.unshift({day, time, name: job.name, detail, kind,
@@ -108,6 +114,7 @@ export class Scheduler {
           break
         }
         this.checking = job.id
+        this.changed()
         if (sending && (this.data.days[job.id] === day || job.seenSent === day ||
           (job.lastCheck?.day === day && job.lastCheck.result === 'skip'))) {
           this.log(job, '全部发送一次 · 今天已发过或已处理，跳过。', 'skip')
@@ -135,6 +142,7 @@ export class Scheduler {
     if (op === 'status') return this.status()
     if (op === 'stopBatch' && this.batch?.sending && this.batch.running) {
       this.batch.stopped = true
+      this.changed()
       return
     }
     // Pausing must remain available while a check or scheduled preflight is in progress.
@@ -145,6 +153,7 @@ export class Scheduler {
     }
     requireThat(!this.busy && !this.fault, '任务正在处理或调度已停止。')
     this.busy = true
+    this.changed()
     try {
       if (op === 'checkAll') return await this.runBatch(false)
       if (op === 'sendAllOnce') {
@@ -193,7 +202,7 @@ export class Scheduler {
       requireThat(op === 'toggle' && input.enabled === true, '操作无效。')
       requireThat(existing.checked, '请先通过试运行。')
       return this.toggle(true, input.id)
-    } finally { this.busy = false; this.checking = null }
+    } finally { this.busy = false; this.checking = null; this.changed() }
   }
   async run(job, mode) {
     const check = mode === 'check'
@@ -227,7 +236,9 @@ export class Scheduler {
     }
     if (paused()) return { kind:'paused', detail:'计划已暂停。' }
     if (manual) detail = (bulk ? '全部发送一次 · ' : '发送一次 · ') + detail
-    if (check || skipped || (!manual && kind === 'error')) this.persist(s => {
+    const markDay = mode === 'scheduled' && !locked && day === clock(this.now()).day
+    this.log(job, detail, kind, markDay, s => {
+      if (!check && !skipped && (manual || kind !== 'error')) return
       const entry = s.jobs.find(j => j.id === job.id)
       if (skipped) entry.seenSent = day
       if (!check && kind !== 'error') return
@@ -236,7 +247,6 @@ export class Scheduler {
         result: entry.checked ? (skipped ? 'skip' : 'ready') : 'failed'}
       if (!entry.checked) entry.enabled = false
     })
-    this.log(job, detail, kind, mode === 'scheduled' && !locked && day === clock(this.now()).day)
     return {detail, kind, skipped}
   }
   async tick() {
@@ -246,7 +256,8 @@ export class Scheduler {
       j.time <= time && this.data.days[j.id] !== day)
     if (!job) return
     this.busy = true
+    this.changed()
     try { return await this.run(job, 'scheduled') }
-    finally { this.busy = false }
+    finally { this.busy = false; this.changed() }
   }
 }

@@ -32,3 +32,4 @@ dialog{width:min(92vw,440px);padding:27px;color:inherit;box-shadow:0 24px 80px #
 #countdown .actions{justify-content:space-between}
 #remaining{color:#bb421c;font-weight:600}
 @media(max-width:1020px){.batch .actions{display:grid;grid-template-columns:1fr 1fr}}
+@media(max-width:640px){nav{gap:8px}nav button{padding:0 9px;font-size:13px}nav button i{display:none}.brand{font-size:19px;gap:4px}.brand svg{width:22px}}

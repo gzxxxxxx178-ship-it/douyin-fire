@@ -10,3 +10,7 @@ test-results/
 playwright-report/
 *.tmp
 *.local.*
+Shihuo/
+Edge/
+state.json
+runtime/

@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id)
 const icons = {
+  moon: 'M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z',
   send: 'M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3',
   check: 'M4 12l5 5L20 6',
   play: 'M6 4v16l13-8Z',
@@ -55,6 +56,8 @@ function ask(question, explain, label, fn) {
   $('confirm').showModal()
 }
 $('no').onclick = () => $('confirm').close()
+$('standby').onclick = () => ask('进入省内存待机？',
+  '将关闭拾火专用浏览器的所有标签页，请先保存草稿。已启动的定时计划会继续运行。\n\n保留启动窗口。按回车或再次双击启动脚本可恢复管理页。','进入待机',()=>call('standby'))
 function button(title, css, fn, disabled) {
   const btn = element('button', title, css)
   btn.onclick = handler(fn)
@@ -178,14 +181,15 @@ function log(entry) {
   row.append(element('span','','dot'), body)
   return row
 }
-async function refresh() {
-  const s = await call('status')
-  const stamp = JSON.stringify(s)
+function render(s) {
+  const stamp = JSON.stringify([s.revision,s.day,s.busy,s.fault,s.batch,s.checking])
   if (stamp === previous) return
   previous = stamp
   const date = new Date(s.day + 'T00:00:00Z')
   $('date').textContent = date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'})
   $('clock').textContent = '北京时间  ' + s.time
+  $('standby').hidden = !s.allowStandby
+  $('standby').disabled = s.busy || s.fault
   $('status').textContent = s.fault ? '已停止' : s.busy ? '处理中' : '本地运行'
   $('status').classList.toggle('bad',s.fault)
   $('warning').hidden = !s.fault
@@ -248,5 +252,36 @@ $('form').onsubmit = handler(async () => {
   $('edit').close()
   notify('计划已保存。请先试运行，不会发出消息。')
 })
-refresh()
-setInterval(refresh, 1500)
+let inFlight, dirty = false
+function refresh() {
+  dirty = true
+  if (!inFlight) {
+    inFlight = (async () => {
+      while (dirty) {
+        dirty = false
+        render(await call('status'))
+      }
+    })().finally(() => { inFlight = null })
+  }
+  return inFlight
+}
+let minuteTimer, calendarDay
+function syncClock() {
+  clearTimeout(minuteTimer)
+  const now = Date.now()
+  const stamp = new Date(now + 8 * 3600000).toISOString()
+  $('clock').textContent = '北京时间  ' + stamp.slice(11,16)
+  if (calendarDay !== stamp.slice(0,10)) {
+    calendarDay = stamp.slice(0,10)
+    refresh()
+  }
+  minuteTimer = setTimeout(syncClock, 60000 - now % 60000)
+}
+window.addEventListener('shihuo:change', () => {
+  if (!document.hidden) refresh()
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearTimeout(minuteTimer)
+  else { syncClock(); refresh() }
+})
+syncClock()

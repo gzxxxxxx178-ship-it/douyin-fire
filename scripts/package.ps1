@@ -10,7 +10,7 @@ $root = Join-Path $stage 'Shihuo'
 New-Item -ItemType Directory "$root/runtime","$root/node_modules" | Out-Null
 Copy-Item -LiteralPath $node,$license -Destination "$root/runtime"
 Copy-Item -LiteralPath 'node_modules/playwright-core' -Destination "$root/node_modules" -Recurse
-Copy-Item -LiteralPath 'ui','src','docs','design','tests','scripts','README.md','package.json','package-lock.json','启动拾火.cmd' -Destination $root -Recurse
+Copy-Item -LiteralPath 'ui','src','docs','design','tests','scripts','README.md','package.json','package-lock.json','启动拾火.cmd','省内存启动.cmd' -Destination $root -Recurse
 $zip = Join-Path $dist.FullName 'Shihuo-win-x64.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $temp = "$stage.zip"
