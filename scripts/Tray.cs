@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.3.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.2.0")]
 
 internal sealed class Tray : ApplicationContext
 {
@@ -123,8 +123,16 @@ internal sealed class Tray : ApplicationContext
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--login-startup") {
+            try {
+                string folder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+                string root = Path.GetDirectoryName(typeof(Tray).Assembly.Location);
+                Console.WriteLine(LoginStartup.Apply(folder, root, args[1]));
+                return 0;
+            } catch (Exception) { return 1; }
+        }
         try {
             Application.EnableVisualStyles();
             using (var app = new Tray()) Application.Run(app);

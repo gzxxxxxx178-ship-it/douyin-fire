@@ -33,3 +33,16 @@ dialog{width:min(92vw,440px);padding:27px;color:inherit;box-shadow:0 24px 80px #
 #remaining{color:#bb421c;font-weight:600}
 @media(max-width:1020px){.batch .actions{display:grid;grid-template-columns:1fr 1fr}}
 @media(max-width:640px){nav{gap:8px}nav button{padding:0 9px;font-size:13px}nav button i{display:none}.brand{font-size:19px;gap:4px}.brand svg{width:22px}}
+aside{display:flex;flex-direction:column;gap:18px;min-width:0}
+aside>.card:last-child{flex:1}
+#startup-card{min-height:auto;padding:21px 24px}
+#startup-card h2 i{color:var(--orange)}
+#startup-info{display:block;line-height:1.6;margin-top:7px}
+#startup-info.error{color:#ac3819}
+.deferred .dot{background:#dc8519;box-shadow:0 0 0 5px #fff4dc}
+#startup{width:46px;height:26px;border-radius:16px;background:#aea9a7;padding:3px;border:0;justify-content:flex-start}
+#startup:before{content:"";width:20px;height:20px;border-radius:50%;background:white;box-shadow:0 1px 3px #44261135;transition:transform .15s}
+#startup[aria-checked=true]{background:var(--orange)}
+#startup[aria-checked=true]:before{transform:translateX(20px)}
+#startup-fix{font-size:13px;margin-top:10px;height:32px}
+@media(max-width:850px){aside{display:contents}#startup-card{grid-row:1;padding:16px}}

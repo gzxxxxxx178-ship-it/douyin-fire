@@ -16,12 +16,13 @@ const jobs = names.map((name,i)=>({
 }))
 const logs=jobs.map(j=>({name:j.name,day,time:'19:05',kind:'check',detail:j.lastCheck.detail})).reverse()
 storage(dir).write({jobs,logs,days:{}})
-const app = await start(dir,{headless:true,schedule:false,allowStandby:true})
+const app = await start(dir,{headless:true,schedule:false,allowStandby:true,startup:async ()=>'on'})
 try {
   app.service.now=()=>Date.parse(day+'T19:08:00+08:00')
   await app.panel.setViewportSize({width:1176,height:1120})
   await app.panel.reload()
   await app.panel.locator('.job').first().waitFor()
+  await app.panel.locator('#startup[aria-checked="true"]').waitFor()
   await app.panel.screenshot({path:'docs/panel.png',fullPage:true})
 } finally {
   await app.context.close()

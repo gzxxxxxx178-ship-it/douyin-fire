@@ -1,4 +1,4 @@
-import { Notice, requireThat } from './scheduler.js'
+import { NetworkUnavailable, Notice, requireThat } from './scheduler.js'
 
 export const CHAT = 'https://www.douyin.com/chat'
 
@@ -196,9 +196,21 @@ export class Douyin {
     const page = await this.context.newPage()
     const args = { id: job.id, day, skip: job.skip }
     try {
-      await page.goto(CHAT, { waitUntil: 'domcontentloaded', timeout: 25000 })
+      // Only retry connectivity problems before a conversation is opened.
+      try {
+        await page.goto(CHAT, { waitUntil: 'domcontentloaded', timeout: 25000 })
+      } catch (error) {
+        if (error.name === 'TimeoutError' ||
+          /net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|CONNECTION_(?:TIMED_OUT|REFUSED|RESET|CLOSED)|PROXY_CONNECTION_FAILED|TIMED_OUT)\b/.test(error.message)) {
+          throw new NetworkUnavailable()
+        }
+        throw error
+      }
       await page.locator('[data-e2e="conversation-item"]').first().waitFor({timeout: 15000})
-        .catch(() => { throw new Notice('未加载会话列表，请检查登录或网页版本。') })
+        .catch(async () => {
+          if (await page.evaluate(()=>!navigator.onLine).catch(()=>false)) throw new NetworkUnavailable()
+          throw new Notice('未加载会话列表，请检查登录或网页版本。')
+        })
       await selectChat(page, job.id)
       const probe = await waitForChat(page, args)
       if (probe.skip) return 'skip'

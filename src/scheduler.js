@@ -8,6 +8,9 @@ export function clock(now = Date.now()) {
 }
 
 export class Notice extends Error {}
+export class NetworkUnavailable extends Notice {
+  constructor() { super('暂时无法连接抖音聊天页。') }
+}
 export const requireThat = (ok, reason) => { if (!ok) throw new Notice(reason) }
 
 export function validate(input) {
@@ -52,6 +55,7 @@ export class Scheduler {
     this.busy = false
     this.binding = null
     this.fault = false
+    this.retryAfter = 0
     this.batch = null
     this.checking = null
   }
@@ -229,6 +233,14 @@ export class Scheduler {
     } catch (e) {
       if (this.fault) throw e
       if (paused()) return { kind:'paused', detail:'计划已暂停。' }
+      if (mode === 'scheduled' && !locked && e instanceof NetworkUnavailable) {
+        const now = this.now()
+        this.retryAfter = now - now % 60000 + 60000
+        detail = '暂时无法连接抖音，未发送。当日稍后自动重试。'
+        const last = this.data.logs[0]
+        if (last?.kind !== 'deferred' || last.day !== day) this.log(job,detail,'deferred')
+        return {kind:'deferred',detail}
+      }
       kind = 'error'
       detail = (check ? '试运行失败。' : '') + (e instanceof Notice ? e.message : '无法确认网页状态，请检查登录和网络。')
       if (manual) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 未进入发送阶段。'
@@ -250,7 +262,7 @@ export class Scheduler {
     return {detail, kind, skipped}
   }
   async tick() {
-    if (this.busy || this.fault) return
+    if (this.busy || this.fault || this.now() < this.retryAfter) return
     const {day, time} = clock(this.now())
     const job = this.data.jobs.find(j => j.enabled && j.checked && j.start <= day &&
       j.time <= time && this.data.days[j.id] !== day)

@@ -16,6 +16,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Tray launcher build failed' }
 $zip = Join-Path $dist.FullName 'Shihuo-win-x64.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $temp = "$stage.zip"
+# Keep local file modification times out of the public archive.
+Get-ChildItem -LiteralPath $root -File -Force -Recurse | ForEach-Object {
+  $_.LastWriteTime = [datetime]::new(2000,1,1)
+}
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $temp, 'Optimal', $false)
 Move-Item -LiteralPath $temp -Destination $zip -Force
 $verify = Join-Path $dist.FullName ('verify-' + [guid]::NewGuid())

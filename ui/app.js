@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id)
 const icons = {
+  power: 'M12 2v9M5.6 5.6a9 9 0 1 0 12.8 0',
   moon: 'M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z',
   send: 'M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3',
   check: 'M4 12l5 5L20 6',
@@ -189,6 +190,10 @@ function render(s) {
   $('date').textContent = date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'})
   $('clock').textContent = '北京时间  ' + s.time
   $('standby').hidden = !s.allowStandby
+  if (s.hasStartup && $('startup-card').hidden) {
+    $('startup-card').hidden = false
+    updateStartup('status')
+  }
   $('standby').disabled = s.busy || s.fault
   $('status').textContent = s.fault ? '已停止' : s.busy ? '处理中' : '本地运行'
   $('status').classList.toggle('bad',s.fault)
@@ -214,6 +219,42 @@ function render(s) {
   $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking,sending)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
+let startupBusy = false
+async function updateStartup(action) {
+  if (startupBusy) return
+  startupBusy = true
+  const toggle = $('startup'), info = $('startup-info'), fix = $('startup-fix')
+  toggle.disabled = fix.disabled = true
+  try {
+    const state = await call('loginStartup',action)
+    const enabled = state === 'on' || state === 'moved'
+    const hints = {
+      on:'已开启 · 登录 Windows 后进入省内存待机',
+      off:'登录 Windows 后自动进入省内存待机',
+      moved:'启动项指向其他目录。可更新到当前版本或关闭开关。',
+      missing:'找不到 Shihuo-Standby.exe，请完整解压后重试。',
+      conflict:'同名启动项不属于拾火，已保留原文件。请检查 Windows 启动文件夹。'
+    }
+    toggle.setAttribute('aria-checked',String(enabled))
+    toggle.disabled = state === 'conflict'
+    info.textContent = hints[state]
+    info.classList.toggle('error', !['off','on'].includes(state))
+    fix.hidden = state !== 'moved' && state !== 'conflict'
+    fix.textContent = state === 'moved' ? '更新启动路径' : '重新检查'
+    fix.onclick = ()=>updateStartup(state === 'moved' ? 'enable' : 'status')
+    if (action === 'enable' && state === 'on') notify('已开启开机自启动，登录后将在托盘待机。')
+    if (action === 'disable' && state === 'off') notify('已关闭开机自启动，当前计划继续运行。')
+  } catch (err) {
+    info.textContent = err.message
+    info.classList.add('error')
+    fix.hidden = false
+    fix.textContent = '重新检查'
+    fix.onclick = ()=>updateStartup('status')
+  } finally {
+    startupBusy = fix.disabled = false
+  }
+}
+$('startup').onclick = ()=>updateStartup($('startup').getAttribute('aria-checked') === 'true' ? 'disable' : 'enable')
 function edit(job) {
   target = job
   $('form').reset()
@@ -282,6 +323,10 @@ window.addEventListener('shihuo:change', () => {
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(minuteTimer)
-  else { syncClock(); refresh() }
+  else {
+    syncClock()
+    refresh()
+    if (!$('startup-card').hidden) updateStartup('status')
+  }
 })
 syncClock()

@@ -64,6 +64,45 @@ test('待机浏览器启动失败后会记录异常并暂停，不会反复拉�
   assert.equal(data.jobs[0].enabled,false)
   assert.equal(data.logs[0].kind,'error')
 })
+for (const [login,offline] of [['11:00',false],['11:30',false],['11:30',true]]) {
+  test('10:00 计划，'+login+' 启动待机'+(offline?'先断网再恢复':'')+'，补发一次并跳过已聊好友', {timeout:45000},async t=>{
+    const day='2030-04-18'
+    let now=Date.parse(day+'T'+login+':00+08:00')
+    const planned={...job,time:'10:00',start:day}
+    const dir=fixture(t,[planned,{...planned,id:'0:1:11:99',name:'已聊好友'}])
+    const store=storage(dir),sent=[]
+    let connected=!offline, launches=0
+    async function configure(ctx) {
+      launches++
+      await ctx.clock.setFixedTime(new Date(now))
+      ctx.on('console',m=>{if (m.text().startsWith('send:')) sent.push(m.text())})
+      let pageNumber=0
+      await ctx.route('**/*',route=>{
+        if (route.request().url()!==CHAT) return route.abort()
+        if (!connected) return route.abort('internetdisconnected')
+        const body=pageNumber++===0?html:html.replace('<!doctype html>','<!doctype html><html data-mode="skip">')
+        return route.fulfill({contentType:'text/html',body})
+      })
+    }
+    for (let i=0;i<2;i++) {
+      const controller=new AbortController()
+      await standbyLoop(dir,controller.signal,{configure,now:()=>now,wait:async ms=>{
+        if (!connected) {
+          assert.equal(sent.length,0)
+          assert.equal(store.load().logs[0].kind,'deferred')
+          assert.ok(store.load().jobs.every(j=>j.enabled && j.checked))
+          assert.deepEqual(store.load().days,{})
+          now+=ms
+          connected=true
+        } else controller.abort()
+      }})
+    }
+    assert.equal(launches,offline?2:1)
+    assert.deepEqual(sent,['send:0:1:11:22:模拟问候'])
+    assert.deepEqual(store.load().logs.slice(0,2).map(l=>l.kind),['skip','sent'])
+    assert.ok(store.load().jobs.every(j=>store.load().days[j.id]===day))
+  })
+}
 test('同一资料目录只有一个实例，再次启动触发唤醒',async t=>{
   const dir=fixture(t)
   const wake=Promise.withResolvers()
@@ -101,6 +140,49 @@ test('托盘意外退出时停止待机且不拉起面板', {timeout:5000},async
   const dir=fixture(t)
   await runDesktop(dir,{start:assert.fail,standbyLoop,standby:true,trayInput:input,
     onSleep:()=>input.end()})
+})
+test('管理页控制登录自启，刷新后回读，能修复旧路径且不改变计划', {timeout:30000}, async t=>{
+  const dir=fixture(t,[{...job,enabled:false}])
+  const before=storage(dir).load()
+  let state='off'
+  const actions=[]
+  const startup=async action=>{
+    if (state==='failure') throw Error('fixture')
+    if (action!=='status') {
+      actions.push(action)
+      state=action==='enable'?'on':'off'
+    }
+    return state
+  }
+  const {context,panel:p}=await start(dir,{headless:true,schedule:false,allowStandby:true,startup})
+  try {
+    const toggle=p.getByRole('switch',{name:'开机自启动'})
+    const expectSwitch=checked=>p.locator('#startup:enabled[aria-checked="'+checked+'"]').waitFor({timeout:3500})
+    await expectSwitch(false)
+    await toggle.click()
+    await expectSwitch(true)
+    await p.reload()
+    await expectSwitch(true)
+    await toggle.click()
+    await expectSwitch(false)
+    state='moved'
+    await p.reload()
+    await p.getByText('更新启动路径').click()
+    await expectSwitch(true)
+    assert.equal(state,'on')
+    state='failure'
+    await toggle.click()
+    await p.locator('#startup-info.error').waitFor()
+    assert.equal(await toggle.isDisabled(),true)
+    state='conflict'
+    await p.getByText('重新检查').click()
+    await p.getByText(/同名启动项/).waitFor()
+    assert.equal(await toggle.isDisabled(),true)
+    const rejected=await p.evaluate(()=>window.shihuo('loginStartup',{enabled:true,path:'other'}))
+    assert.ok(rejected.error)
+    assert.deepEqual(actions,['enable','disable','enable'])
+    assert.deepEqual(storage(dir).load(),before)
+  } finally {await context.close()}
 })
 test('真实管理页待机、再次启动唤醒、手动关闭退出，隐藏定时任务不触发', {timeout:40000},async t=>{
   const dir=fixture(t,[{...job,enabled:false}])

@@ -20,6 +20,37 @@ try {
   $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path $profileDir).FullName
   $exe = Join-Path $root 'Shihuo-Standby.exe'
   $assembly = [Reflection.Assembly]::LoadFile($exe)
+  # Exercise real .lnk handling inside the test directory, never the user's Startup folder.
+  $apply = $assembly.GetType('LoginStartup',$true).GetMethod('Apply')
+  $shortcut = Join-Path $profileDir 'Shihuo.lnk'
+  function Assert-StartupAction([string] $Action, [string] $Expected, [string] $Location = $root) {
+    $state = $apply.Invoke($null,[string[]]@($profileDir,$Location,$Action))
+    if ($state -ne $Expected) { throw "Unexpected $Action result $state, expected $Expected" }
+  }
+  Assert-StartupAction status off
+  Assert-StartupAction enable missing $profileDir
+  Assert-StartupAction enable on
+  Assert-StartupAction enable on
+  $shell = New-Object -ComObject WScript.Shell
+  $link = $shell.CreateShortcut($shortcut)
+  if ($link.TargetPath -ne $exe -or $link.WorkingDirectory -ne $root -or $link.Arguments) { throw 'Unexpected login target' }
+  $other = (New-Item -ItemType Directory -Path (Join-Path $profileDir '移动 目录')).FullName
+  Copy-Item -LiteralPath $exe -Destination $other
+  Assert-StartupAction status moved $other
+  Assert-StartupAction enable on $other
+  Assert-StartupAction status moved
+  Assert-StartupAction disable off
+  Assert-StartupAction disable off
+  if (Test-Path -LiteralPath $shortcut) { throw 'Startup shortcut left after disable' }
+  $link = $shell.CreateShortcut($shortcut)
+  $link.TargetPath = $exe
+  $link.Description = 'Foreign shortcut'
+  $link.Save()
+  $originalHash = (Get-FileHash -LiteralPath $shortcut).Hash
+  Assert-StartupAction enable conflict
+  Assert-StartupAction disable conflict
+  if ((Get-FileHash -LiteralPath $shortcut).Hash -ne $originalHash) { throw 'Foreign shortcut changed' }
+  Write-Output 'Login startup tests passed. Standby target, path change, disable and conflict handling verified.'
   $type = $assembly.GetType('Tray',$true)
   $tray = [Activator]::CreateInstance($type)
   $child = $type.GetField('node','NonPublic,Instance').GetValue($tray)

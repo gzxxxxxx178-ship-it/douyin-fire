@@ -1,4 +1,6 @@
 import { mkdirSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { runDesktop } from './desktop.js'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -7,6 +9,17 @@ import { Notice, Scheduler, storage } from './scheduler.js'
 
 const home = 'https://shihuo.invalid/'
 const assets = new Map([['', 'index.html'], ['style.css','style.css'], ['app.js','app.js'], ['fire.svg','fire.svg']])
+const launcher = fileURLToPath(new URL('../Shihuo.exe',import.meta.url))
+
+export async function loginStartup(action) {
+  if (!['status','enable','disable'].includes(action)) throw new Notice('自启动操作无效。')
+  const {stdout} = await promisify(execFile)(launcher,['--login-startup',action],{
+    windowsHide:true, timeout:8000, maxBuffer:4096
+  })
+  const state = stdout.trim()
+  if (!['on','off','moved','missing','conflict'].includes(state)) throw new Error('Unknown startup status')
+  return state
+}
 
 async function browser(dir, headless, configure) {
   const { chromium } = await import('playwright-core')
@@ -23,13 +36,14 @@ async function browser(dir, headless, configure) {
   }
 }
 
-export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false} = {}) {
+export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup} = {}) {
   mkdirSync(dir, {recursive:true})
   const store = storage(dir)
   const context = await browser(dir,headless,configure)
   try {
     const panel = context.pages()[0] ?? await context.newPage()
     let standby = false
+    let settingStartup = false
     let pending = false
     // Coalesce a state transition and its log into one invalidation.
     const changed = () => {
@@ -55,8 +69,16 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     await panel.exposeBinding('shihuo', async ({frame}, op, input) => {
       if (frame !== panel.mainFrame() || frame.url() !== home) return {error:'请求来源无效。'}
       if (standby) return {error:'正在进入待机。'}
+      if (op === 'loginStartup') {
+        if (!startup || !['status','enable','disable'].includes(input)) return {error:'自启动操作无效。'}
+        if (settingStartup) return {error:'正在更新自启动设置。'}
+        settingStartup = true
+        try { return {value:await startup(input)} }
+        catch { return {error:'无法访问自启动设置，请检查启动器和 Windows 启动文件夹权限。'} }
+        finally { settingStartup = false }
+      }
       if (op === 'standby') {
-        if (!allowStandby || service.busy || service.fault) return {error:'当前无法待机，请等任务结束后再试。'}
+        if (!allowStandby || settingStartup || service.busy || service.fault) return {error:'当前无法待机，请等任务结束后再试。'}
         standby = true
         clearInterval(timer)
         setImmediate(() => context.close().catch(()=>{}))
@@ -64,7 +86,10 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       }
       try {
         const value = await service.action(op,input)
-        if (op === 'status') value.allowStandby = allowStandby
+        if (op === 'status') {
+          value.allowStandby = allowStandby
+          value.hasStartup = !!startup
+        }
         return {value}
       } catch (err) { return {error: err instanceof Notice ? err.message : '操作失败，请检查网络、登录或页面状态。'} }
     })
@@ -115,7 +140,8 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = join(process.env.LOCALAPPDATA || process.cwd(), 'Shihuo')
   try {
-    await runDesktop(dir, {start,standbyLoop,standby:process.argv.includes('--standby'),
+    await runDesktop(dir, {start:(dir,opts)=>start(dir,{...opts,startup:loginStartup}),
+      standbyLoop,standby:process.argv.includes('--standby'),
       trayInput:process.argv.includes('--tray') ? process.stdin : undefined})
   } catch {
     console.error('启动或运行失败。请检查 Edge 安装、是否已有实例和配置目录。',dir)

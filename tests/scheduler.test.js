@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Scheduler, clock, validate, storage } from '../src/scheduler.js'
+import { Scheduler, NetworkUnavailable, clock, validate, storage } from '../src/scheduler.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -74,6 +74,38 @@ test('删除重建仍保留今日记录',async t => {
   f.time += hour
   await f.app.tick()
   assert.equal(f.count,1)
+})
+test('22:00 的计划在 23:30 可补发，断网跨天不补昨天的任务',async t=>{
+  let offline=true
+  const f=await fixture(t,reserve=>{
+    if (offline) throw new NetworkUnavailable()
+    reserve()
+    return 'sent'
+  })
+  await f.app.action('save',{...job,time:'22:00'})
+  await f.enable()
+  f.time+=3.5*hour
+  assert.equal((await f.app.tick()).kind,'deferred')
+  await f.app.tick()
+  assert.equal(f.count,1)
+  f.time+=hour
+  offline=false
+  assert.equal(await f.app.tick(),undefined)
+  assert.equal(f.count,1)
+  f.time+=23*hour
+  assert.equal(clock(f.time).time,'23:30')
+  assert.equal((await f.boot().tick()).kind,'sent')
+  assert.equal(await f.boot().tick(),undefined)
+})
+test('进入发送阶段后断网也不自动重试',async t=>{
+  const f=await fixture(t,reserve=>{reserve();throw new NetworkUnavailable()})
+  await f.enable()
+  f.time+=hour
+  assert.equal((await f.app.tick()).kind,'error')
+  f.time+=hour
+  await f.boot().tick()
+  assert.equal(f.count,1)
+  assert.equal(f.app.status().jobs[0].today,true)
 })
 test('点击前持久化，未知结果暂停且不回显异常细节', async t => {
   let recorded
