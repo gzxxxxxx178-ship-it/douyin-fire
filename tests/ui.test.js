@@ -31,7 +31,7 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
   await p.setViewportSize({width:1180,height:820})
   const click = name => p.getByRole('button',{name,exact:true}).click()
   await t.test('读取同名好友中的指定单聊并保存，试运行不输入', async () => {
-    assert.match(await p.locator('.sub').innerText(), /0\.2\.2/)
+    assert.match(await p.locator('.sub').innerText(), /0\.2\.3/)
     await click('添加好友')
     const [chat] = await Promise.all([context.waitForEvent('page'), p.locator('#login').click()])
     await chat.locator('[data-e2e="conversation-item"]').first().waitFor()
@@ -92,6 +92,12 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
     mode='switch'
     await assert.rejects(attempt(),/会话已切换/)
     assert.deepEqual(actions,['input:晚上好'])
+  })
+  await t.test('只有旧的同文案重排时不确认成功，也不重复点击', async () => {
+    mode='oldMatch'
+    actions.length = 0
+    await assert.rejects(service.chat.process({...job,skip:false},clock(now).day,false,()=>{}),/发送结果不明确/)
+    assert.deepEqual(actions,['input:晚上好','send:0:1:11:22:晚上好'])
   })
   await t.test('暂停、编辑与删除', async () => {
     await click('暂停')

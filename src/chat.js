@@ -72,15 +72,18 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
     const mine = el.closest('.MessageBoxContentisFromMe')
     const ms = new Date(msg?.createdAt).getTime()
     const status = mine?.querySelector('.semi-spin,[data-icon="spin"],[class*="im-saas-message-spin"],[aria-label*="重试"],[title*="重试"],[class*="SendStatusretry"],[class*="sendFailed"]')
-    return { el, mine, status, room: String(msg?.conversationId), key: String(msg?.serverId || ''),
+    return { el, mine, status, ms, room: String(msg?.conversationId), key: String(msg?.serverId || ''),
       date: Number.isFinite(ms) ? new Date(ms + 28800000).toISOString().slice(0,10) : '' }
   })
   if (!history.length) return { waiting: true, error: '该单聊没有加载出聊天记录，请检查网页。' }
   if (history.some(m => m.room !== id)) return { waiting: true, error: '无法核对聊天记录与当前会话。' }
   if (op === 'receipt') {
-    const last = history.at(-1)
-    return { ok: !!(last.mine && last.key && last.key !== before && !last.status &&
-      last.date === day && text(last.el) === message && !text(editor)) }
+    // Douyin can render newest first. Ignore reordering, delayed old history
+    // and local echoes that have not yet received a server ID.
+    const existing = new Set(before.keys)
+    return { ok: !text(editor) && history.some(m => m.mine && !m.status &&
+      m.key && m.key !== '0' && !existing.has(m.key) && m.date === day &&
+      m.ms >= before.time - 5000 && text(m.el) === message) }
   }
   if (skip && history.some(m => !m.date || m.status)) return { error: '已有消息的时间或发送状态不明确。' }
   if (skip && history.some(m => m.mine && m.date === day)) return { skip: true }
@@ -94,7 +97,7 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
         buttons[0].getAttribute('aria-disabled') === 'true') {
       return { error: '时间、草稿或发送按钮异常，已停止。' }
     }
-    const previous = history.at(-1).key
+    const previous = {keys: history.map(m => m.key), time: Date.now()}
     // The chat page can attach its click handler directly to an SVG icon.
     // Dispatch exactly once, in the same task as the recipient and draft checks.
     const button = buttons[0]
