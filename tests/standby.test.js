@@ -4,6 +4,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {PassThrough} from 'node:stream'
 import {start,standbyLoop} from '../src/main.js'
 import {claimProfile,runDesktop} from '../src/desktop.js'
 import {CHAT} from '../src/chat.js'
@@ -71,6 +72,35 @@ test('同一资料目录只有一个实例，再次启动触发唤醒',async t=>
     assert.equal(await claimProfile(dir,()=>{}),null)
     await wake.promise
   }finally {listener.close()}
+})
+test('托盘待机重复启动保持后台，唤醒后退出会关闭管理页并释放实例', {timeout:30000}, async t=>{
+  const dir=fixture(t)
+  const input=new PassThrough()
+  const sleeping=Promise.withResolvers(), panel=Promise.withResolvers()
+  let count=0
+  const done=runDesktop(dir,{start,standbyLoop,standby:true,headless:true,trayInput:input,
+    onSleep:sleeping.resolve,onPanel:app=>{count++;panel.resolve(app)}})
+  try {
+    await Promise.race([sleeping.promise,done])
+    await runDesktop(dir,{start,standbyLoop,standby:true,headless:true})
+    assert.equal(count,0)
+    input.write('wake\r\n')
+    const app=await Promise.race([panel.promise,done])
+    assert.equal(count,1)
+    await app.panel.locator('#standby').waitFor()
+    input.write('exit\r\n')
+    await done
+    assert.ok(app.panel.isClosed())
+    const server=await claimProfile(dir,()=>{})
+    assert.ok(server)
+    server.close()
+  } finally {input.end();await done}
+})
+test('托盘意外退出时停止待机且不拉起面板', {timeout:5000},async t=>{
+  const input=new PassThrough()
+  const dir=fixture(t)
+  await runDesktop(dir,{start:assert.fail,standbyLoop,standby:true,trayInput:input,
+    onSleep:()=>input.end()})
 })
 test('真实管理页待机、再次启动唤醒、手动关闭退出，隐藏定时任务不触发', {timeout:40000},async t=>{
   const dir=fixture(t,[{...job,enabled:false}])

@@ -115,7 +115,8 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = join(process.env.LOCALAPPDATA || process.cwd(), 'Shihuo')
   try {
-    await runDesktop(dir, {start,standbyLoop,standby:process.argv.includes('--standby')})
+    await runDesktop(dir, {start,standbyLoop,standby:process.argv.includes('--standby'),
+      trayInput:process.argv.includes('--tray') ? process.stdin : undefined})
   } catch {
     console.error('启动或运行失败。请检查 Edge 安装、是否已有实例和配置目录。',dir)
     process.exitCode = 1

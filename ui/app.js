@@ -57,7 +57,7 @@ function ask(question, explain, label, fn) {
 }
 $('no').onclick = () => $('confirm').close()
 $('standby').onclick = () => ask('进入省内存待机？',
-  '将关闭拾火专用浏览器的所有标签页，请先保存草稿。已启动的定时计划会继续运行。\n\n保留启动窗口。按回车或再次双击启动脚本可恢复管理页。','进入待机',()=>call('standby'))
+  '将关闭拾火专用浏览器的所有标签页，请先保存草稿。已启动的定时计划会继续运行。\n\n双击任务栏通知区域的拾火图标或重新打开 Shihuo.exe 即可恢复管理页。','进入待机',()=>call('standby'))
 function button(title, css, fn, disabled) {
   const btn = element('button', title, css)
   btn.onclick = handler(fn)

@@ -1,20 +1,23 @@
 import { createServer, createConnection } from 'node:net'
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 
-// A second launch only wakes this profile. No data or commands cross the pipe.
-export async function claimProfile(dir, wake) {
+// This pipe only supports bringing the panel back. Exit stays on private stdin.
+export async function claimProfile(dir, wake, bringForward = true) {
   const profile = resolve(dir)
   const key = process.platform === 'win32' ? profile.toLowerCase() : profile
   const name = 'shihuo-' + createHash('sha256').update(key).digest('hex').slice(0,24)
   const path = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(),name)
   const server = createServer(socket => {
     socket.on('error',()=>{})
-    socket.end()
-    wake()
+    socket.setTimeout(2000, () => socket.destroy())
+    socket.once('data', data => {
+      if (data.toString() === 'wake') wake()
+      socket.end()
+    })
   })
   server.listen(path)
   try {
@@ -23,38 +26,64 @@ export async function claimProfile(dir, wake) {
   } catch (e) {
     if (e.code !== 'EADDRINUSE') throw e
     const socket = createConnection(path)
-    try { await once(socket,'connect') } finally { socket.destroy() }
+    try {
+      await once(socket,'connect')
+      socket.end(bringForward ? 'wake' : '')
+      await once(socket,'close')
+    } finally { socket.destroy() }
     return null
   }
 }
 
-export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=false,onPanel,onSleep,configure}) {
+export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=false,onPanel,onSleep,configure,trayInput}) {
   let active, controller
+  let exiting = false
   const wake = () => {
+    if (exiting) return
     if (controller) controller.abort()
     else if (active) active.panel.bringToFront().catch(()=>{})
   }
-  const server = await claimProfile(dir,wake)
+  const server = await claimProfile(dir,wake,!standby)
   if (!server) return
-  const terminal = process.stdin.isTTY
+  const quit = () => {
+    if (exiting) return
+    exiting = true
+    controller?.abort()
+    active?.context.close().catch(()=>{})
+  }
+  const input = trayInput && createInterface({input:trayInput,terminal:false})
+  input?.on('line', line => {
+    if (line === 'wake') wake()
+    if (line === 'exit') quit()
+  })
+  input?.on('close',quit)
+  const terminal = !input && process.stdin.isTTY
   if (terminal) process.stdin.on('data',wake)
   try {
-    for (;;) {
+    while (!exiting) {
       if (standby) {
-        console.log('省内存待机中。保留此窗口，按回车或再次启动拾火可恢复管理页。')
+        console.log(input ? 'standby' : '省内存待机中。保留此窗口，按回车或再次启动拾火可恢复管理页。')
         controller = new AbortController()
         onSleep?.()
         await standbyLoop(dir,controller.signal,{configure})
         controller = undefined
+        if (exiting) break
       }
       active = await start(dir,{headless,configure,allowStandby:true})
-      console.log('拾火正在运行。关闭管理页或此窗口将停止调度。')
+      if (exiting) {
+        await active.context.close()
+        break
+      }
+      console.log(input ? 'panel' : '拾火正在运行。关闭管理页或此窗口将停止调度。')
       onPanel?.(active)
       standby = await active.closed
       active = undefined
       if (!standby) break
     }
   } finally {
+    input?.off('close',quit)
+    input?.close()
+    trayInput?.destroy()
     if (terminal) {
       process.stdin.off('data',wake)
       process.stdin.pause()

@@ -1,16 +1,20 @@
 # 开发指南
 
-使用 Windows x64、Node.js 24、Microsoft Edge 和 PowerShell 7。在项目根目录执行以下命令。
+使用 Windows x64、Node.js 24、Microsoft Edge、.NET Framework 4.x 和 PowerShell 7.4 或以上版本。在项目根目录执行以下命令。
 
 ```powershell
 npm ci --ignore-scripts --no-audit --no-fund
 npm test
+& '.\scripts\build-tray.cmd'
+pwsh -NoProfile -STA -File tests/tray.ps1
 & '.\启动拾火.cmd' --smoke
 ```
 
 测试时不要启动真实用户任务。调度测试注入时钟和临时文件夹。界面测试用独立无头 Edge 拦截网络，抖音聊天页由 tests/chat.html 响应。管理页操作通过真实按钮触发，截图在 test-results 下。冒烟检查使用临时目录且关闭调度。
 
-通过检查后，`npm start` 打开正式管理页，`node src/main.js --standby` 直接使用本机计划待机。两者都可能触发当天到期的真实任务。不要用正式入口做回归。测试覆盖了同一目录的重复启动、待机唤醒、模拟发送、故障暂停及重启去重。
+托盘启动器由 Windows 自带的 Framework64 编译器构建。修改 `scripts/Tray.cs` 后先退出旧实例，再执行构建命令。托盘测试使用临时 LOCALAPPDATA，检查隐藏命令行、重复启动和退出。普通启动器和待机启动器共用代码，通过文件名区分模式，请保留原文件名。
+
+正式使用时打开 `Shihuo.exe` 或 `Shihuo-Standby.exe`。开发调试仍可用 `npm start` 或 `node src/main.js --standby`，这两个命令会保留终端。以上入口都会读取本机计划，可能触发当天到期的真实任务。不要用正式入口做回归。
 
 ## 内存测量
 
@@ -25,7 +29,7 @@ node scripts/demo.js
 
 ## 便携版
 
-使用官方 Node.js Windows x64 发行目录，node.exe 旁需有 LICENSE。执行以下命令创建便携包。打包脚本只复制程序、文档、测试、Node.js 和锁定的 Playwright Core。它会从解压副本执行启动脚本的冒烟检查。
+使用官方 Node.js Windows x64 发行目录，node.exe 旁需有 LICENSE。执行以下命令创建便携包。打包脚本在临时目录编译两个启动器，并将程序、文档、测试、Node.js 和锁定的 Playwright Core 一起打包。它会从解压副本执行管理页和托盘的冒烟检查。
 
 ```powershell
 pwsh -NoProfile -File scripts/package.ps1
