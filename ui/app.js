@@ -1,0 +1,147 @@
+const $ = id => document.getElementById(id)
+const icons = {
+  users: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4a4 4 0 0 1 0 7.5 M17 15a5 5 0 0 1 5 5v1',
+  history: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2',
+  chat: 'M21 12a9 9 0 0 1-13 8l-5 1 1-5a9 9 0 1 1 17-4 M8 12h.1 M12 12h.1 M16 12h.1',
+  arrow: 'M5 12h14m-6-6 6 6-6 6', plus: 'M12 4v16 M4 12h16', x: 'M5 5l14 14M19 5 5 19',
+  external: 'M14 3h7v7 M21 3 11 13 M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
+  info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v5 M12 7.5v.1'
+}
+for (const icon of document.querySelectorAll('i[data-icon]')) {
+  icon.innerHTML = '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="' + icons[icon.dataset.icon] + '"/></svg>'
+}
+function element(tag, text, css = '') {
+  const el = document.createElement(tag)
+  el.className = css
+  el.textContent = text
+  return el
+}
+let timer, target, previous
+function notify(message) {
+  clearTimeout(timer)
+  $('toast').textContent = message
+  $('toast').hidden = false
+  timer = setTimeout(() => { $('toast').hidden = true }, 4800)
+}
+async function call(op, input) {
+  const response = await window.shihuo(op, input)
+  if (response.error) throw new Error(response.error)
+  return response.value
+}
+function handler(fn) {
+  return async e => {
+    e.preventDefault()
+    try { await fn() }
+    catch (err) {
+      if ($('edit').open) {
+        $('hint').textContent = err.message
+        $('hint').className = 'error'
+      } else notify(err.message)
+    } finally { await refresh() }
+  }
+}
+function ask(question, explain, label, fn) {
+  $('question').textContent = question
+  $('explain').textContent = explain
+  $('yes').textContent = label
+  $('yes').onclick = handler(async () => {
+    $('confirm').close()
+    await fn()
+  })
+  $('confirm').showModal()
+}
+$('no').onclick = () => $('confirm').close()
+function button(title, css, fn, disabled) {
+  const btn = element('button', title, css)
+  btn.onclick = handler(fn)
+  btn.disabled = disabled
+  return btn
+}
+function task(j, busy) {
+  const box = element('article','','job')
+  const title = element('div','','row')
+  title.append(element('strong', j.name), element('time', j.time))
+  const actions = element('div','','actions')
+  const state = j.enabled ? j.next + ' ' + j.time + ' 执行' : j.checked ? '已暂停' : '待试运行'
+  const toggle = () => call('toggle', { id:j.id, enabled:!j.enabled })
+  actions.append(element('span', state, 'state' + (j.enabled ? ' live' : '')),
+    button('试运行','soft',async () => {
+      notify('正在检查会话，不会发送消息…')
+      notify((await call('check',{id:j.id})).detail)
+    }, busy),
+    button(j.enabled ? '暂停' : '启用', j.enabled ? 'plain' : 'primary', () => j.enabled ? toggle() :
+      ask('开启每日自动发送？', '好友 · ' + j.name + '\n北京时间 · ' + j.time + '\n消息 · ' + j.message +
+        '\n' + (j.skip ? '当天自己发过就跳过。' : '即使当天聊过也会发送。') +
+        '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启用',toggle), busy || !j.checked),
+    button('编辑','plain', () => edit(j),busy),
+    button('删除','remove', () => ask('删除这项计划？','将停止给「'+j.name+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
+  box.append(title, element('p', j.message), element('p', j.skip ? '当天已发则跳过' : '每天固定发送'), actions)
+  return box
+}
+function log(entry) {
+  const row = element('div','','event ' + entry.kind)
+  const body = element('div','')
+  body.append(element('b',entry.name), element('p',entry.detail), element('small', entry.day.slice(5)+'  '+entry.time))
+  row.append(element('span','','dot'), body)
+  return row
+}
+async function refresh() {
+  const s = await call('status')
+  const stamp = JSON.stringify(s)
+  if (stamp === previous) return
+  previous = stamp
+  const date = new Date(s.day + 'T00:00:00Z')
+  $('date').textContent = date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'})
+  $('clock').textContent = '北京时间  ' + s.time
+  $('status').textContent = s.fault ? '已停止' : s.busy ? '处理中' : '本地运行'
+  $('status').classList.toggle('bad',s.fault)
+  $('warning').hidden = !s.fault
+  $('warning').textContent = '调度已停止，请检查本地磁盘或配置后重启。'
+  $('total').textContent = s.jobs.length
+  $('active').textContent = s.jobs.filter(j => j.enabled).length
+  $('done').textContent = s.jobs.filter(j => j.today).length
+  $('empty').hidden = !!s.jobs.length
+  $('nolog').hidden = !!s.logs.length
+  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault)))
+  $('logs').replaceChildren(...s.logs.map(log))
+}
+function edit(job) {
+  target = job
+  $('form').reset()
+  $('link').hidden = !!job
+  $('heading').textContent = job ? '编辑计划' : '添加好友'
+  $('who').textContent = job ? job.name : '尚未选择好友'
+  $('save').disabled = !job
+  $('hint').textContent = '保存后计划将暂停，需要先试运行。'
+  $('hint').className = ''
+  if (job) {
+    $('message').value = job.message
+    $('time').value = job.time
+    $('skip').checked = job.skip
+  }
+  $('edit').showModal()
+}
+$('add').onclick = () => edit()
+$('close').onclick = $('cancel').onclick = () => $('edit').close()
+$('login').onclick = $('open').onclick = $('connect').onclick = handler(() => call('open'))
+$('bind').onclick = handler(async () => {
+  target = null
+  $('save').disabled = true
+  $('who').textContent = '尚未选择好友'
+  const current = await call('bind')
+  const state = await call('status')
+  if (state.jobs.some(j => j.id === current.id)) throw new Error('该好友已有计划，请直接编辑。')
+  target = current
+  $('who').textContent = target.name
+  $('hint').className = ''
+  $('hint').textContent = '请核对好友。保存后需要先试运行。'
+  $('save').disabled = false
+})
+$('form').onsubmit = handler(async () => {
+  if (!target) throw new Error('请先读取单聊。')
+  await call('save', {id:target.id, message:$('message').value, time:$('time').value, skip:$('skip').checked})
+  $('edit').close()
+  notify('计划已保存。请先试运行，不会发出消息。')
+})
+refresh()
+setInterval(refresh, 1500)

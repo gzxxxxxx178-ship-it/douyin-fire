@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>拾火 · 续火助手</title>
+  <link rel="icon" href="fire.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<header><nav>
+  <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#ff653e" d="M12 0c9 4 13 11 13 16 2-1 3-4 3-5 10 18-5 25-12 25C4 36-4 23 5 13c0 4 2 5 2 5C7 11 16 8 12 0Z"/><path fill="#ffdb91" d="M16 34c-10-2-5-10-1-15 0 3 1 4 4 5 3 4 3 8-3 10"/></svg>拾火</div>
+  <span class="sub">抖音续火助手</span>
+  <span class="spacer"></span>
+  <span class="clock" id="clock"></span>
+  <button id="open" class="plain"><i data-icon="external"></i>打开抖音聊天</button>
+</nav></header>
+<main>
+  <section class="hero">
+    <div class="intro"><div class="eyebrow"><span id="date"></span><span id="status" class="badge">本地运行</span></div>
+      <h1>今天的续火计划</h1>
+      <div class="numbers"><div><b id="total">0</b>位好友</div><div><b id="active">0</b>已启用</div><div><b id="done">0</b>今日已处理</div></div>
+    </div>
+    <img src="fire.svg" alt="">
+  </section>
+  <div id="warning" role="alert" hidden></div>
+  <div class="columns">
+    <section class="card">
+      <div class="head"><h2><i data-icon="users"></i>好友计划</h2><button class="primary" id="add"><i data-icon="plus"></i>添加好友</button></div>
+      <div id="jobs"></div>
+      <div class="empty" id="empty">
+        <div class="emptyicon"><i data-icon="chat"></i></div>
+        <h3>添加第一位好友</h3>
+        <p>在抖音打开好友单聊，回到这里添加计划。<br>先试运行，确认无误后再开启定时发送。</p>
+        <button id="connect" class="soft">打开抖音聊天 <i data-icon="arrow"></i></button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="head"><h2><i data-icon="history"></i>执行记录</h2><small>最近 50 条</small></div>
+      <div id="logs" aria-live="polite"></div>
+      <div id="nolog"><span class="dot"></span><div><h3>暂无记录</h3><p>试运行、发送和跳过的结果会显示在这里。</p></div></div>
+    </section>
+  </div>
+  <footer><i data-icon="info"></i><span>请保持电脑唤醒，保留此管理页和启动窗口。自动私信受抖音规则限制，单方发送不能保证续上火花。</span></footer>
+</main>
+<dialog id="edit">
+  <form id="form">
+    <div class="top"><h2 id="heading">添加好友</h2><button class="icon" type="button" id="close" aria-label="关闭"><i data-icon="x"></i></button></div>
+    <div id="link">
+      <p>在抖音登录并点开好友单聊，然后返回此页读取。打开聊天可能会将消息标为已读。</p>
+      <div class="actions"><button type="button" id="login" class="plain">打开抖音聊天</button><button type="button" id="bind" class="soft">读取当前单聊</button></div>
+    </div>
+    <div class="who" id="who">尚未选择好友</div>
+    <label for="time">每天发送时间 <small>北京时间</small></label>
+    <input id="time" type="time" required value="21:30">
+    <label for="message">消息内容</label>
+    <input id="message" maxlength="100" required placeholder="写一句问候…" value="今天过得怎么样？">
+    <label class="check"><input type="checkbox" id="skip" checked>今天自己发过消息就跳过</label>
+    <p id="hint">保存后默认为暂停状态，需要先试运行。</p>
+    <div class="actions end"><button class="plain" type="button" id="cancel">取消</button><button class="primary" type="submit" id="save" disabled>保存计划</button></div>
+  </form>
+</dialog>
+<dialog id="confirm">
+  <h2 id="question"></h2><p id="explain"></p>
+  <div class="actions end"><button id="no" class="plain">取消</button><button id="yes" class="primary">确认</button></div>
+</dialog>
+<div role="status" id="toast" hidden></div>
+</body>
+</html>

@@ -1,0 +1,159 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export function clock(now = Date.now()) {
+  const stamp = new Date(now + 8 * 3600000).toISOString()
+  return { day: stamp.slice(0, 10), time: stamp.slice(11, 16),
+    tomorrow: new Date(now + 32 * 3600000).toISOString().slice(0, 10) }
+}
+
+export class Notice extends Error {}
+export const requireThat = (ok, reason) => { if (!ok) throw new Notice(reason) }
+
+export function validate(input) {
+  const { name, id, time, message, skip } = input
+  requireThat(typeof id === 'string' && /^0:1:\d+:\d+$/.test(id) &&
+    typeof name === 'string' && name.trim() && name.length <= 120, '请重新读取好友单聊。')
+  requireThat(typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time), '请选择有效时间。')
+  requireThat(typeof message === 'string' && message.trim() && message.length <= 100 &&
+    !/[\x00-\x1f\u2028\u2029]/.test(message), '请输入 1 到 100 个字符的单行消息。')
+  requireThat(typeof skip === 'boolean', '请确认跳过规则。')
+  return { id, name, time, message: message.trim(), skip }
+}
+
+export function storage(dir) {
+  const path = join(dir, 'state.json')
+  return {
+    load() {
+      if (!existsSync(path)) return { jobs: [], days: {}, logs: [] }
+      const state = JSON.parse(readFileSync(path, 'utf8'))
+      for (const job of state.jobs) {
+        validate(job)
+        requireThat(typeof job.enabled === 'boolean' && typeof job.start === 'string', '配置有误')
+      }
+      requireThat(state.days && Array.isArray(state.logs), '记录不完整')
+      return state
+    },
+    write(data) {
+      writeFileSync(path + '.tmp', JSON.stringify(data), { flush: true })
+      renameSync(path + '.tmp', path)
+    }
+  }
+}
+
+export class Scheduler {
+  constructor(store, chat, now = Date.now) {
+    this.store = store
+    this.data = store.load()
+    this.chat = chat
+    this.now = now
+    this.busy = false
+    this.binding = null
+    this.fault = false
+  }
+  status() {
+    const {day, time, tomorrow} = clock(this.now())
+    const {jobs, logs, days} = this.data
+    return { day, time, busy: this.busy, fault: this.fault, logs,
+      jobs: jobs.map(j => ({ ...j, today: days[j.id] === day,
+        next: days[j.id] === day || j.start >= tomorrow ? '明天' : '今天' })) }
+  }
+  persist(change) {
+    const next = structuredClone(this.data)
+    change(next)
+    try { this.store.write(next) } catch {
+      this.fault = true
+      throw new Notice('本地写入失败，调度已停止。请检查磁盘并重启。')
+    }
+    this.data = next
+  }
+  log(job, detail, kind, reserve = false) {
+    const { day, time } = clock(this.now())
+    this.persist(s => {
+      if (reserve) s.days[job.id] = day
+      if (s.logs[0]?.pendingFor === job.id && kind !== 'check') s.logs.shift()
+      s.logs.unshift({day, time, name: job.name, detail, kind,
+        ...(kind === 'pending' ? {pendingFor:job.id} : {})})
+      s.logs.length = Math.min(s.logs.length, 50)
+      for (const id of Object.keys(s.days)) if (s.days[id] < day) delete s.days[id]
+    })
+  }
+  async action(op, input = {}) {
+    if (op === 'status') return this.status()
+    requireThat(!this.busy && !this.fault, '任务正在处理或调度已停止。')
+    this.busy = true
+    try {
+      if (op === 'open') return await this.chat.open()
+      if (op === 'bind') {
+        this.binding = await this.chat.current()
+        return this.binding
+      }
+      const existing = this.data.jobs.find(j => j.id === input.id)
+      if (op === 'save') {
+        const target = existing || this.binding
+        requireThat(target && target.id === input.id, '请先读取当前单聊。')
+        const job = validate({ ...input, id: target.id, name: target.name })
+        this.persist(s => {
+          s.jobs = s.jobs.filter(j => j.id !== job.id)
+          s.jobs.push({ ...job, enabled: false, start: '', checked: false })
+          s.jobs.sort((a,b) => a.time.localeCompare(b.time))
+        })
+        this.binding = null
+        return
+      }
+      requireThat(existing, '找不到这项任务。')
+      if (op === 'check') return await this.run(existing, true)
+      if (op === 'remove') {
+        this.persist(s => { s.jobs = s.jobs.filter(j => j.id !== input.id) })
+        return
+      }
+      requireThat(op === 'toggle' && typeof input.enabled === 'boolean', '操作无效。')
+      requireThat(!input.enabled || existing.checked, '请先通过试运行。')
+      const {day, time, tomorrow} = clock(this.now())
+      this.persist(s => {
+        const job = s.jobs.find(j => j.id === input.id)
+        job.enabled = input.enabled
+        job.start = time >= job.time ? tomorrow : day
+      })
+    } finally { this.busy = false }
+  }
+  async run(job, check) {
+    const day = clock(this.now()).day
+    let locked = false
+    const reserve = () => {
+      requireThat(!locked && !check && clock(this.now()).day === day &&
+        this.data.days[job.id] !== day, '日期变化或今日已处理，停止发送。')
+      this.log(job, '已锁定今日任务，若执行中断请手动核对。', 'pending', true)
+      locked = true
+    }
+    let detail, kind
+    try {
+      const result = await this.chat.process(job, day, check, reserve)
+      kind = check ? 'check' : result === 'skip' ? 'skip' : 'sent'
+      detail = check ? (result === 'skip' ? '试运行通过，今天已发过，会跳过。' : '试运行通过，未输入或发送消息。')
+        : result === 'skip' ? '已看到你今天发过消息，跳过。' : '网页已显示新消息，请以抖音为准。'
+    } catch (e) {
+      if (this.fault) throw e
+      kind = 'error'
+      detail = (check ? '试运行失败。' : '') + (e instanceof Notice ? e.message : '无法确认网页状态，请检查登录和网络。')
+      if (!check) detail += ' 今日不再自动尝试。'
+    }
+    if (check || kind === 'error') this.persist(s => {
+      const entry = s.jobs.find(j => j.id === job.id)
+      entry.checked = kind === 'check'
+      if (!entry.checked) entry.enabled = false
+    })
+    this.log(job, detail, kind, !check && !locked && day === clock(this.now()).day)
+    return {detail, kind}
+  }
+  async tick() {
+    if (this.busy || this.fault) return
+    const {day, time} = clock(this.now())
+    const job = this.data.jobs.find(j => j.enabled && j.checked && j.start <= day &&
+      j.time <= time && this.data.days[j.id] !== day)
+    if (!job) return
+    this.busy = true
+    try { return await this.run(job, false) }
+    finally { this.busy = false }
+  }
+}

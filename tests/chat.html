@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<div data-e2e="conversation-item">
+  <span class="conversationConversationItemtitle">小雨</span>
+</div>
+<div data-e2e="conversation-item" class="conversationConversationItemcurConversation">
+  <span class="conversationConversationItemtitle">小雨</span>
+</div>
+<section></section>
+<div data-e2e="msg-input"><div contenteditable="true"></div></div>
+<button data-e2e="msg-send">发送</button>
+<script>
+  const rows = [...document.querySelectorAll('[data-e2e="conversation-item"]')]
+  const editor = document.querySelector('[contenteditable]')
+  const mode = document.documentElement.dataset.mode
+  const ids = ['0:1:11:99','0:1:11:22']
+  let current = ids[1]
+  function append(body, mine, age, key) {
+    const wrap = document.createElement('div')
+    if (mine) wrap.className='MessageBoxContentisFromMe'
+    const el = document.createElement('span')
+    el.dataset.e2e = 'msg-item-content'
+    el.textContent = body
+    el.__reactFiber$test = {memoizedProps:{message:{conversationId:current,createdAt:Date.now()-age,serverId:key}}}
+    wrap.append(el)
+    document.querySelector('section').append(wrap)
+  }
+  rows.forEach((row,i) => {
+    row.__reactProps$test = {conversation:{id:ids[i]}}
+    row.onclick = () => {
+      current = ids[i]
+      rows.forEach(el => el.className='')
+      row.className='conversationConversationItemcurConversation'
+      document.querySelector('section').replaceChildren()
+      append('昨天的问候',true,86400000,1)
+      if(mode==='skip') append('已经发过',true,0,2)
+      if(mode==='draft') editor.innerText='不许覆盖'
+    }
+  })
+  rows[1].click()
+  editor.oninput = () => {
+    console.log('input:' + editor.innerText)
+    if(mode==='switch') rows[0].click()
+  }
+  document.querySelector('button').onclick = () => {
+    console.log('send:' + current + ':' + editor.innerText)
+    append(editor.innerText,true,0,3)
+    editor.innerText=''
+  }
+</script>

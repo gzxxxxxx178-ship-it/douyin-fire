@@ -1,0 +1,12 @@
+node_modules/
+.env*
+*.log
+.local/
+data/
+dist/
+build/
+.cache/
+test-results/
+playwright-report/
+*.tmp
+*.local.*
