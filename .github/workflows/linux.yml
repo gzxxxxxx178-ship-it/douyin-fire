@@ -1,0 +1,46 @@
+name: Linux smoke
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', 'src/**', 'ui/**', 'tests/server.test.js', 'tests/chat.html', 'package*.json', '.github/workflows/linux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and install clean server archive
+        run: |
+          bash server/package.sh
+          tar xzf dist/Shihuo-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/Shihuo"
+          sudo bash server/install.sh
+          sudo systemctl is-active shihuo
+      - name: Exercise service upgrade and restart
+        run: |
+          cd "$RUNNER_TEMP/Shihuo"
+          sudo cp /var/lib/shihuo/admin.key /root/original.key
+          sudo bash server/install.sh
+          sudo cmp /root/original.key /var/lib/shihuo/admin.key
+          sudo systemctl kill --kill-who=main -s SIGKILL shihuo
+          sleep 16
+          sudo systemctl is-active shihuo
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:17860/)" = 401
+          sudo systemctl stop shihuo
+      - name: Mock sessions with service resource limits
+        run: |
+          sudo cp -R tests /opt/shihuo/current/tests
+          sudo systemd-run --unit=shihuo-test --wait --pipe --collect \
+            -p User=shihuo -p Group=shihuo -p WorkingDirectory=/opt/shihuo/current \
+            -p CPUQuota=100% -p MemoryHigh=600M -p MemoryMax=760M -p TasksMax=256 \
+            -p NoNewPrivileges=true -p PrivateTmp=true -p ProtectSystem=strict -p ProtectHome=true \
+            --setenv=HOME=/var/lib/shihuo --setenv=PLAYWRIGHT_BROWSERS_PATH=/opt/shihuo/browsers \
+            /opt/shihuo/node/bin/node --max-old-space-size=128 --test tests/server.test.js
+      - name: Show anonymous service diagnostics on failure
+        if: failure()
+        run: sudo journalctl --no-pager -u shihuo -n 40

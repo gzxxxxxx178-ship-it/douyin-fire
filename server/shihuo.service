@@ -1,0 +1,36 @@
+[Unit]
+Description=Shihuo single account scheduler
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=shihuo
+Group=shihuo
+StateDirectory=shihuo
+StateDirectoryMode=0700
+WorkingDirectory=/opt/shihuo/current
+Environment=HOME=/var/lib/shihuo
+Environment=SHIHUO_DATA=/var/lib/shihuo
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/shihuo/browsers
+EnvironmentFile=-/etc/default/shihuo
+ExecStart=/opt/shihuo/node/bin/node --max-old-space-size=128 server/main.js
+Restart=on-failure
+RestartSec=12
+TimeoutStopSec=60
+KillMode=mixed
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+MemoryHigh=600M
+MemoryMax=760M
+CPUQuota=100%
+TasksMax=256
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

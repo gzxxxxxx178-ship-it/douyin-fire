@@ -25,3 +25,7 @@ Shihuo-*.json
 
 /accounts/
 /accounts.json*
+
+admin.key
+traffic.json
+Chromium/

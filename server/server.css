@@ -1,0 +1,11 @@
+.account-bar{display:none}
+#server-info{margin:14px 0;border:1px solid var(--line);padding:14px 18px;border-radius:16px}
+#server-info p{margin:4px 0 0}
+#server-alert,#scan-note{color:var(--orange)}
+#scan-view{width:min(93vw,860px);padding:18px}
+#shot-box{overflow:auto;margin-top:10px;max-height:48vh}
+#shot{display:block;width:100%;min-width:600px}
+#shot:not([src]){display:none}
+#contacts{display:grid;gap:8px;margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+#contacts button{white-space:normal;overflow-wrap:anywhere;height:auto;min-height:42px}
+@media(max-width:430px){#server-info{padding:10px}#server-info strong{font-size:14px}#scan-actions button{padding:0 8px}}

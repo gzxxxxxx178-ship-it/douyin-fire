@@ -15,6 +15,7 @@ $files=@{
   ui='accounts.js','app.js','management.js','theme.js','fire.svg','index.html','style.css'
   src='accounts.js','fleet.js','backups.js','domain.js','plans.js','batch.js','execution.js','recovery.js','history.js','migration.js','chat.js','desktop.js','main.js','progress.js','scheduler.js','updates.js'
   docs='README.md','panel.png','dark.png','roadmap.md'
+  server='README.md'
   design='architecture.md'
   tests='accounts.test.js','chat.html','management.test.js','progress.test.js','recovery-ui.test.js','resilience.test.js','scheduler.test.js','standby.test.js','tray.ps1','ui.test.js','updates.test.js','watchdog.ps1'
   scripts='LoginStartup.cs','Tray.cs','build-tray.cmd','demo.js','measure-tray.ps1','measure.js','package.ps1','smoke.js','start.cmd'

@@ -30,13 +30,14 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow, owner }) {
       selected: el.matches(active) || !!el.querySelector(active)
     }
   })
-  if (op==='identity' || owner) {
+  if (op==='identity' || op==='contacts' || owner) {
     // Direct thread identifiers encode two participants. Direction, ordering,
     // repeated DOM rows and display names are not evidence of who is signed in.
     const pairs=rows.filter(r=>/^0:1:\d+:\d+$/.test(r.id)).map(r=>r.id.split(':').slice(2))
     const common=pairs.length>=2 ? pairs[0].filter(x=>pairs.every(pair=>pair.includes(x))) : []
     const unique=common.length===1 && pairs.every(([a,b])=>a!==b && a!=='0' && b!=='0')
     if (!unique || (owner && common[0]!==owner)) return {identityError:true}
+    if (op==='contacts') return {owner:common[0],contacts:rows.filter(r=>r.name && /^0:1:\d+:\d+$/.test(r.id)).map(r=>({id:r.id,name:r.name}))}
     if (op==='identity') return {owner:common[0],known:!ids.length || rows.some(r=>ids.includes(r.id))}
     if (id && !id.split(':').slice(2).includes(owner)) return {identityError:true}
   }
@@ -247,6 +248,10 @@ export class Douyin {
       await this.tab.goto(CHAT, {waitUntil:'domcontentloaded'})
     }
     await this.tab.bringToFront()
+  }
+  async contacts() {
+    requireThat(this.tab && !this.tab.isClosed(),'请打开扫码窗口。')
+    return read(this.tab,{op:'contacts',owner:this.owner})
   }
   async current() {
     requireThat(this.tab && !this.tab.isClosed(), '请先打开抖音聊天并选中好友。')

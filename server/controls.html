@@ -1,0 +1,14 @@
+<section id="server-info">
+  <div class="top"><strong>轻量服务器 · 单账号</strong><button class="soft" id="scan">扫码与好友</button></div>
+  <p id="usage"></p><p role="status" id="server-alert"></p>
+</section>
+<dialog id="scan-view" aria-labelledby="scan-title">
+  <div class="top"><h2 id="scan-title">登录与好友选择</h2><button class="plain" id="scan-close">关闭</button></div>
+  <p>用抖音扫码并在手机确认。已登录可直接验证。请确保最近列表有两位不同好友的单聊。画面可能包含私信，请勿分享。</p>
+  <div id="shot-box"><img id="shot" alt="服务器上的抖音登录页面"></div>
+  <p id="scan-note" role="status"></p>
+  <div class="actions" id="scan-actions">
+    <button class="plain" id="reload-shot">刷新画面</button><button class="primary" id="verify-owner">验证并列出好友</button>
+  </div>
+  <div id="contacts"></div>
+</dialog>

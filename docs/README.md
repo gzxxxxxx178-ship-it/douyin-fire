@@ -82,3 +82,7 @@ pwsh -NoProfile -File scripts/package.ps1
 ## 多账号回归
 
 运行 `node --test tests/accounts.test.js`。临时目录模拟旧版单账号、独立的 Edge 存储、用户切换、重复绑定、身份变化、串行后台、暂停、异常恢复、配置迁移和重启去重。用模拟处理器检查并发上限，记录调度前后 JS 堆用量差值。差值受垃圾回收影响，不含浏览器进程，不能用作整机内存估算。所有清除测试仅可使用临时目录。
+
+## Linux 单账号服务
+
+见 [安装和资源配置](../server/README.md)。本地用 `node --test tests/server.test.js`，测试只使用临时浏览器资料、固定模拟 HTML 和本机 HTTP。Windows 使用独立无头 Edge，Linux 使用 Playwright Chromium。执行 `bash server/package.sh` 从 HEAD 的文件白名单生成安装包。解压后安装依赖并运行 `node server/smoke.js` 检查回环认证和空白页启动。Ubuntu 工作流在一次性虚拟机安装、升级、终止并恢复服务，再以服务的 CPU 和内存限制执行模拟测试。不要在生产机上运行故障注入。
