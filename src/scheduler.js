@@ -95,18 +95,34 @@ export class Scheduler {
     })
     return ids.size
   }
-  async checkAll() {
+  async runBatch(sending, day) {
     const jobs = this.data.jobs.slice()
     requireThat(jobs.length, '请先添加好友。')
     const batch = {total:jobs.length, completed:0, ready:0, skip:0, failed:0, running:true}
+    if (sending) Object.assign(batch, {sending:true, sent:0, stopped:false})
     this.batch = batch
     try {
       for (const job of jobs) {
+        if (sending && (batch.stopped || day !== clock(this.now()).day)) {
+          batch.stopped = true
+          break
+        }
         this.checking = job.id
-        const result = await this.run(job, 'check')
+        if (sending && (this.data.days[job.id] === day || job.seenSent === day ||
+          (job.lastCheck?.day === day && job.lastCheck.result === 'skip'))) {
+          this.log(job, '全部发送一次 · 今天已发过或已处理，跳过。', 'skip')
+          batch.skip++
+          batch.completed++
+          continue
+        }
+        const result = sending
+          ? await this.run({...job, skip:true}, 'batch')
+          : await this.run(job, 'check')
+        if (result.kind === 'paused') break
         batch.completed++
         if (result.kind === 'error') batch.failed++
         else if (result.skipped) batch.skip++
+        else if (sending) batch.sent++
         else batch.ready++
       }
       return batch
@@ -117,6 +133,10 @@ export class Scheduler {
   }
   async action(op, input = {}) {
     if (op === 'status') return this.status()
+    if (op === 'stopBatch' && this.batch?.sending && this.batch.running) {
+      this.batch.stopped = true
+      return
+    }
     // Pausing must remain available while a check or scheduled preflight is in progress.
     if (op === 'pauseAll') return this.toggle(false)
     if (op === 'toggle' && input.enabled === false) {
@@ -126,7 +146,12 @@ export class Scheduler {
     requireThat(!this.busy && !this.fault, '任务正在处理或调度已停止。')
     this.busy = true
     try {
-      if (op === 'checkAll') return await this.checkAll()
+      if (op === 'checkAll') return await this.runBatch(false)
+      if (op === 'sendAllOnce') {
+        requireThat(input.day === clock(this.now()).day && input.confirmed === true,
+          '日期已变化或操作未确认，请重新发起。')
+        return await this.runBatch(true, input.day)
+      }
       if (op === 'startAll') return this.toggle(true)
       if (op === 'open') return await this.chat.open()
       if (op === 'bind') {
@@ -172,11 +197,12 @@ export class Scheduler {
   }
   async run(job, mode) {
     const check = mode === 'check'
-    const manual = mode === 'once'
+    const bulk = mode === 'batch'
+    const manual = mode === 'once' || bulk
     const day = clock(this.now()).day
     let locked = false
-    const paused = () => mode === 'scheduled' && !locked &&
-      !this.data.jobs.find(j => j.id === job.id)?.enabled
+    const paused = () => !locked && ((bulk && this.batch.stopped) ||
+      (mode === 'scheduled' && !this.data.jobs.find(j => j.id === job.id)?.enabled))
     const reserve = () => {
       requireThat(!paused(), '计划已暂停。')
       requireThat(!locked && !check && clock(this.now()).day === day &&
@@ -200,9 +226,11 @@ export class Scheduler {
       else if (!check) detail += ' 今日不再自动尝试。'
     }
     if (paused()) return { kind:'paused', detail:'计划已暂停。' }
-    if (manual) detail = '发送一次 · ' + detail
-    if (check || (!manual && kind === 'error')) this.persist(s => {
+    if (manual) detail = (bulk ? '全部发送一次 · ' : '发送一次 · ') + detail
+    if (check || skipped || (!manual && kind === 'error')) this.persist(s => {
       const entry = s.jobs.find(j => j.id === job.id)
+      if (skipped) entry.seenSent = day
+      if (!check && kind !== 'error') return
       entry.checked = kind === 'check'
       if (check) entry.lastCheck = {day, time:clock(this.now()).time, detail,
         result: entry.checked ? (skipped ? 'skip' : 'ready') : 'failed'}

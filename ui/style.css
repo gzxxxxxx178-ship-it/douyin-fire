@@ -24,3 +24,11 @@ dialog{width:min(92vw,440px);padding:27px;color:inherit;box-shadow:0 24px 80px #
 #logs{max-height:78vh}
 @media(max-width:600px){.batch{padding:15px}.batch button{font-size:13px;gap:3px;padding:0 8px}.batch i{display:none}.job .actions button:nth-child(5){margin-left:0}.job .row{flex-wrap:wrap}}
 #toast{pointer-events:none}
+#send-all,#stop-batch{color:#be421f;border-color:#f1bb9f}
+#recipients{max-height:35vh;overflow-y:auto;margin-top:16px;border-block:1px solid var(--line)}
+.recipient{display:grid;grid-template-columns:1fr 2fr;gap:12px;padding:12px 2px;overflow-wrap:anywhere;font-size:14px}
+.recipient+.recipient{border-top:1px solid var(--line)}
+.recipient span{color:#615956}
+#countdown .actions{justify-content:space-between}
+#remaining{color:#bb421c;font-weight:600}
+@media(max-width:1020px){.batch .actions{display:grid;grid-template-columns:1fr 1fr}}

@@ -203,3 +203,88 @@ test('空列表没有可启动项，拒绝空列表试运行及纯零宽文案',
   assert.equal(await app.action('pauseAll'),0)
   assert.throws(()=>validate({...job,message:'\u200b'}))
 })
+
+const sendAll = {day:clock(t0).day,confirmed:true}
+async function addFriends(f,n) {
+  for (let i=1; i<n; i++) {
+    const item={...job,id:'0:1:12:'+(34+i),name:'样本'+i,skip:false,message:'问候'+i}
+    f.app.chat.current=async()=>item
+    await f.app.action('bind')
+    await f.app.action('save',item)
+  }
+}
+test('全部发送一次逐项强制去重，保留文案和定时，跳过本机记录、试运行已发和网页新消息',async t=>{
+  const f=await fixture(t)
+  await addFriends(f,5)
+  await f.enable()
+  await f.app.action('once',once)
+  const initial = f.app.status().jobs
+  const calls=[]
+  f.app.chat.process=async (row,day,check,reserve)=>{
+    if(check) return 'skip'
+    calls.push({id:row.id,message:row.message,skip:row.skip})
+    if(row.id===initial[2].id) return 'skip'
+    if(row.id===initial[3].id) throw Error('no history')
+    reserve()
+    return 'sent'
+  }
+  await f.app.action('check',initial[1])
+  const batch=await f.app.action('sendAllOnce',sendAll)
+  assert.equal(batch.completed,5)
+  assert.equal(batch.sent,1)
+  assert.equal(batch.skip,3)
+  assert.equal(batch.failed,1)
+  assert.deepEqual(calls,initial.slice(2).map(j=>({id:j.id,message:j.message,skip:true})))
+  assert.deepEqual(f.app.status().jobs.map(j=>[j.skip,j.enabled]), initial.map(j=>[j.skip,j.enabled]))
+  const reboot=f.boot()
+  const second=await reboot.action('sendAllOnce',sendAll)
+  assert.equal(second.skip,4)
+  assert.equal(second.failed,1)
+  assert.equal(calls.length,4)
+  assert.equal(calls.at(-1).id,initial[3].id)
+})
+test('全部发送一次拒绝并发、过期和未确认请求，停止后不再发出',async t=>{
+  const f=await fixture(t)
+  await addFriends(f,2)
+  await assert.rejects(f.app.action('sendAllOnce',{...sendAll,confirmed:false}),/未确认/)
+  await assert.rejects(f.app.action('sendAllOnce',{...sendAll,day:'2001-01-01'}),/日期/)
+  let release,actions=0
+  f.app.chat.process=async (j,day,check,reserve)=>{
+    await new Promise(resolve=>{release=resolve})
+    reserve()
+    actions++
+    return 'sent'
+  }
+  const pending=f.app.action('sendAllOnce',sendAll)
+  await assert.rejects(f.app.action('sendAllOnce',sendAll),/正在处理/)
+  await f.app.action('stopBatch')
+  release()
+  const batch=await pending
+  assert.equal(batch.stopped,true)
+  assert.equal(batch.completed,0)
+  assert.equal(actions,0)
+  assert.equal(f.app.status().jobs.some(j=>j.today),false)
+})
+test('批量发送跨日停止，未确认回显不重发',async t=>{
+  const f=await fixture(t)
+  await addFriends(f,2)
+  let attempts=0
+  f.app.chat.process=async (j,day,check,reserve)=>{
+    reserve()
+    attempts++
+    throw Error('no receipt')
+  }
+  const batch=await f.app.action('sendAllOnce',sendAll)
+  assert.equal(batch.failed,2)
+  assert.equal((await f.boot().action('sendAllOnce',sendAll)).skip,2)
+  assert.equal(attempts,2)
+  f.time+=24*hour
+  f.app.chat.process=async (j,day,check,reserve)=>{
+    reserve()
+    f.time+=24*hour
+    return 'sent'
+  }
+  const crossed=await f.app.action('sendAllOnce',{...sendAll,day:clock(f.time).day})
+  assert.ok(crossed.stopped)
+  assert.equal(crossed.completed,1)
+})

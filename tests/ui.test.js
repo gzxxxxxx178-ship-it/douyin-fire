@@ -31,7 +31,7 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
   await p.setViewportSize({width:1180,height:820})
   const click = name => p.getByRole('button',{name,exact:true}).click()
   await t.test('读取同名好友中的指定单聊并保存，试运行不输入', async () => {
-    assert.match(await p.locator('.sub').innerText(), /0\.2\.0/)
+    assert.match(await p.locator('.sub').innerText(), /0\.2\.1/)
     await click('添加好友')
     const [chat] = await Promise.all([context.waitForEvent('page'), p.locator('#login').click()])
     await chat.locator('[data-e2e="conversation-item"]').first().waitFor()
@@ -204,4 +204,45 @@ test('管理页五个计划的全部试运行、独立试运行、批量和分�
   assert.deepEqual(checked.slice(5),checked.slice(0,5))
   await p.setViewportSize({width:375,height:850})
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+})
+
+test('全部发送一次点击、倒计时取消、网页已发跳过及不同文案', {timeout:45000}, async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'shihuo-send-'))
+  const html = readFileSync(new URL('./chat.html',import.meta.url),'utf8')
+    .replace("if(mode==='skip')", "if(current===ids[1])")
+  const actions=[]
+  const {context,panel:p,service}=await start(dir,{headless:true,schedule:false,configure:async ctx=>{
+    await ctx.route('**/*',route=>route.request().url()===CHAT ?
+      route.fulfill({contentType:'text/html',body:html}) : route.abort())
+    ctx.on('console',msg=>{ if (/^(send|input):/.test(msg.text())) actions.push(msg.text()) })
+  }})
+  t.after(async()=>{
+    await context.close()
+    rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:150})
+  })
+  for(const [id,name,message] of [['0:1:11:22','小雨','今天发过'],['0:1:11:99','云朵','早上好']]){
+    const item = {id,name,message,time:'21:00',skip:false}
+    service.chat.current=async()=>item
+    await service.action('bind')
+    await service.action('save',item)
+  }
+  await p.setViewportSize({width:1180,height:900})
+  p.setDefaultTimeout(16000)
+  const click=name=>p.getByRole('button',{name,exact:true}).click()
+  await click('全部发送一次')
+  await p.locator('#countdown').waitFor()
+  assert.equal(await p.locator('#recipients .recipient').count(),2)
+  await click('取消发送')
+  await p.locator('#countdown').waitFor({state:'hidden'})
+  assert.equal(service.status().batch,null)
+  assert.deepEqual(actions,[])
+  await click('全部发送一次')
+  await p.locator('#stop-batch').waitFor()
+  await p.locator('#progress').filter({hasText:'本轮结束 2 / 2 · 网页已显示 1 · 跳过 1 · 待核对 0'}).waitFor()
+  assert.deepEqual(actions,['input:早上好','send:0:1:11:99:早上好'])
+  assert.equal(service.status().jobs.some(j=>j.enabled||j.skip),false)
+  await p.screenshot({path:'test-results/send-all.png'})
+  await click('全部发送一次')
+  await p.locator('#progress').filter({hasText:'本轮结束 2 / 2 · 网页已显示 0 · 跳过 2'}).waitFor()
+  assert.equal(actions.length,2)
 })

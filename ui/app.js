@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id)
 const icons = {
+  send: 'M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3',
   check: 'M4 12l5 5L20 6',
   play: 'M6 4v16l13-8Z',
   pause: 'M8 5v14 M16 5v14',
@@ -80,9 +81,53 @@ function sendOnce(j, day) {
   dialog.showModal()
 }
 function batchSummary(b) {
+  if (b.sending) {
+    const state = b.stopped ? '已停止' : b.running ? '发送中' : '本轮结束'
+    return state + ' ' + b.completed + ' / ' + b.total + ' · 网页已显示 ' + b.sent +
+      ' · 跳过 ' + b.skip + ' · 待核对 ' + b.failed
+  }
   const prefix = b.running ? '正在检查 ' + (b.completed + 1) + ' / ' + b.total : '已检查 ' + b.completed + ' 位'
   return prefix + ' · 可发送 ' + b.ready + ' · 今日会跳过 ' + b.skip + ' · 失败 ' + b.failed
 }
+function countdown(jobs) {
+  const dialog = $('countdown')
+  $('recipients').replaceChildren(...jobs.map(j => {
+    const row = element('div','','recipient')
+    row.append(element('strong', j.name), element('span',j.today ? '今日已处理，跳过' : j.message))
+    return row
+  }))
+  return new Promise(resolve => {
+    const start = Date.now()
+    let left = 5
+    $('remaining').textContent = '5 秒后开始'
+    $('abort').onclick = () => dialog.close('cancel')
+    dialog.returnValue = 'cancel'
+    dialog.showModal()
+    const timer = setInterval(() => {
+      if (!dialog.open) return
+      const elapsed = Date.now() - start
+      if (elapsed > 10000 || elapsed < 0) return dialog.close('cancel')
+      left = 5 - Math.floor(elapsed / 1000)
+      if (left <= 0) dialog.close('start')
+      else $('remaining').textContent = left + ' 秒后开始'
+    }, 200)
+    dialog.onclose = () => {
+      clearInterval(timer)
+      resolve(dialog.returnValue === 'start')
+    }
+  })
+}
+$('send-all').onclick = handler(async () => {
+  const s = await call('status')
+  if (s.busy || s.fault || !s.jobs.length || $('countdown').open) return
+  if (!await countdown(s.jobs)) return notify('本轮发送已取消。')
+  notify('正在逐一核对今天的发送记录…')
+  notify(batchSummary(await call('sendAllOnce',{day:s.day,confirmed:true})))
+})
+$('stop-batch').onclick = handler(async () => {
+  await call('stopBatch')
+  notify('已停止后续发送。已进入发送阶段的消息无法撤回。')
+})
 $('check-all').onclick = handler(async () => {
   $('check-all').disabled = true
   notify('正在逐一检查所有好友，不会发送消息。')
@@ -96,7 +141,7 @@ $('pause-all').onclick = handler(async () => {
   const count = await call('pauseAll')
   notify('已暂停 ' + count + ' 项定时计划。')
 })
-function task(j, busy, day, checking) {
+function task(j, busy, day, checking, sending) {
   const box = element('article','','job')
   const title = element('div','','row')
   title.append(element('strong', j.name), element('time', j.time))
@@ -121,7 +166,7 @@ function task(j, busy, day, checking) {
   message.append(element('small',j.skip ? '当天已发则跳过' : '每天固定发送'))
   box.append(title, message)
   const last = j.lastCheck
-  if (checking === j.id) box.append(element('p','正在试运行…','result running'))
+  if (checking === j.id) box.append(element('p',sending ? '正在检查并发送…' : '正在试运行…','result running'))
   else if (last) box.append(element('p',last.day.slice(5) + ' ' + last.time + ' · ' + last.detail,'result ' + last.result))
   box.append(actions)
   return box
@@ -150,6 +195,11 @@ async function refresh() {
   const eligible = s.jobs.filter(j => j.checked && !j.enabled).length
   $('batch').hidden = !s.jobs.length
   $('check-all').disabled = s.busy || s.fault
+  const sending = !!(s.batch?.running && s.batch.sending)
+  $('send-all').disabled = s.busy || s.fault
+  $('send-all').hidden = sending
+  $('stop-batch').hidden = !sending
+  $('stop-batch').disabled = !!s.batch?.stopped
   $('start-all').disabled = s.busy || s.fault || !eligible
   $('pause-all').disabled = !s.jobs.some(j => j.enabled)
   $('progress').textContent = s.batch ? batchSummary(s.batch) :
@@ -157,7 +207,7 @@ async function refresh() {
   $('done').textContent = s.jobs.filter(j => j.today).length
   $('empty').hidden = !!s.jobs.length
   $('nolog').hidden = !!s.logs.length
-  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking)))
+  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking,sending)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
 function edit(job) {
