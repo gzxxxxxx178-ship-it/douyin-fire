@@ -85,4 +85,6 @@ pwsh -NoProfile -File scripts/package.ps1
 
 ## Linux 单账号服务
 
+用 `node --test tests/server.test.js` 检查服务端查重。模拟短视口下旧消息未渲染，增高后分别显示己方消息、补齐日期边界、替换首屏、始终缺失旧记录，或编辑时移除首屏记录。核对输入与发送事件、视口高度上限、定时与重启去重，不使用个人浏览器资料。
+
 见 [安装和资源配置](../server/README.md)。本地用 `node --test tests/server.test.js`，测试只使用临时浏览器资料、固定模拟 HTML 和本机 HTTP。Windows 使用独立无头 Edge，Linux 使用 Playwright Chromium。执行 `bash server/package.sh` 从 HEAD 的文件白名单生成安装包。解压后安装依赖并运行 `node server/smoke.js` 检查回环认证和空白页启动。Ubuntu 工作流在一次性虚拟机安装、升级、终止并恢复服务，再以服务的 CPU 和内存限制执行模拟测试。不要在生产机上运行故障注入。

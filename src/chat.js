@@ -3,7 +3,7 @@ import { LoginRequired, NetworkUnavailable, Notice, requireThat } from './domain
 export const CHAT = 'https://www.douyin.com/chat'
 
 // Runs inside the chat tab. Only identity, eligibility and result flags leave the page.
-function inspect({ op, id, ids, message, skip, day, before, clickRow, owner }) {
+function inspect({ op, id, ids, message, skip, day, before, clickRow, owner, observed }) {
   if (location.origin !== 'https://www.douyin.com' || !/^\/chat\/?$/.test(location.pathname)) {
     return { error: '当前页面不是抖音聊天页。' }
   }
@@ -114,7 +114,19 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow, owner }) {
   if (skip && history.some(m => !m.date || m.status)) return { error: '已有消息的时间或发送状态不明确。' }
   if (skip && history.some(m => m.mine && m.date === day)) return { skip: true }
   if (skip && !history.some(m => m.date && m.date < day)) {
-    return { waiting: true, error: '未加载到昨天或更早的记录，无法判断今天是否发过。' }
+    if (observed && op === 'probe') {
+      for (const m of history) if (!observed.has(m.key)) observed.set(m.key, m.ms)
+    }
+    return { waiting: true, needsHistory: true, error: '未加载到昨天或更早的记录，无法判断今天是否发过。' }
+  }
+  // A virtual list can replace the newest messages with an older, disjoint
+  // slice. That is never evidence that we haven't already sent something.
+  if (observed?.size) {
+    const current = new Map(history.map(m => [m.key, m.ms]))
+    for (const [key, ms] of observed) {
+      if (!key || key === '0' || current.get(key) !== ms)
+        return { waiting: true, error: '聊天记录不连续，无法判断今天是否发过。' }
+    }
   }
   const buttons = all('[data-e2e="msg-send"], .messageMsgInputpublishBtn')
   if (op === 'send') {
@@ -200,15 +212,25 @@ async function selectChat(page, id, owner) {
 
 async function waitForChat(page, args) {
   let lastError
+  let partial = 0
   // Require two observations to avoid matching a partially rendered editor.
   let ready = false
   for (let i = 0; i < 25; i++) {
     await page.waitForTimeout(300)
+    // Only fixed-viewport background pages can grow. Keep the newest messages
+    // in view and retain their identifiers in the page through the final checks.
+    const view = partial >= 2 && page.viewportSize()
+    const grow = view && view.height < 2160
+    if (grow) args.observed ??= await page.evaluateHandle(() => new Map())
     const result = await page.evaluate(inspect, { ...args, op:'probe' })
     if (result.identityError) throw identityError()
     if (result.login) throw new LoginRequired()
     if (result.error && !result.waiting) throw new Notice(result.error)
     if (result.skip || (result.ready && ready)) return result
+    if (result.needsHistory && grow) {
+      await page.setViewportSize({width:view.width, height:Math.min(2160, view.height + 720)})
+      partial = 0
+    } else partial = result.needsHistory ? partial + 1 : 0
     ready = result.ready
     lastError = result.error
   }

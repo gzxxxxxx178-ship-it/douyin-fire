@@ -20,7 +20,7 @@ function tmp(t){
 }
 async function fixture(t,jobs=[]){
   const dir=tmp(t)
-  const f={dir,opens:0,live:0,html}
+  const f={dir,opens:0,live:0,html,events:[]}
   if(jobs.length){
     new Accounts(dir).bind('main','11')
     storage(dir).write({jobs,days:{},logs:[]})
@@ -31,6 +31,10 @@ async function fixture(t,jobs=[]){
       const ctx=await launch(folder)
       f.live++
       ctx.once('close',()=>f.live--)
+      ctx.on('console',m=>{
+        const event=m.text().match(/^(input|send|height:\d+)(?:$|:)/)
+        if(event)f.events.push(event[1])
+      })
       await ctx.route('**/*',r=>r.request().url()===CHAT?r.fulfill({contentType:'text/html',body:f.html}):r.abort())
       return ctx
     }})
@@ -43,6 +47,65 @@ async function fixture(t,jobs=[]){
   await f.start()
   t.after(()=>f.app.close())
   return f
+}
+
+function partialHistory(scenario){
+  return html+`<script>
+    const scenario=${JSON.stringify(scenario)}
+    const list=document.querySelector('section')
+    list.replaceChildren()
+    append('今天的示例',false,0,20)
+    let loaded=false
+    function renderHistory(){
+      console.log('height:'+innerHeight)
+      if(loaded || innerHeight<1400 || scenario==='incomplete')return
+      if(scenario==='skip' && innerHeight<2000)return
+      loaded=true
+      if(scenario==='gap')list.replaceChildren()
+      if(scenario==='skip')append('今天的己方示例',true,0,19)
+      else append('更早的示例',false,86400000,18)
+    }
+    if(scenario==='lateGap')editor.addEventListener('input',()=>list.firstElementChild.remove())
+    window.addEventListener('resize',renderHistory)
+    renderHistory()
+  </script>`
+}
+test('首屏只有今天的对方消息，扩大视口后试运行查到已聊，定时及重启均不输入',async t=>{
+  const f=await fixture(t,[{...job,skip:true}])
+  f.html=partialHistory('skip')
+  const result=await f.call('check',{id:job.id})
+  assert.equal(result.value.skipped,true)
+  assert.equal(f.app.service.status().jobs[0].lastCheck.result,'skip')
+  await f.app.tick()
+  assert.equal(f.app.service.status().jobs[0].lastRun.kind,'skip')
+  await f.app.close()
+  await f.start()
+  await f.app.tick()
+  assert.equal(f.opens,1)
+  assert.deepEqual([...new Set(f.events)],['height:720','height:1440','height:2160'])
+})
+test('首屏和旧记录同时保留，定时只处理一次',async t=>{
+  const f=await fixture(t,[{...job,skip:true}])
+  f.html=partialHistory('continuous')
+  await f.app.tick()
+  await f.app.tick()
+  assert.equal(f.app.service.status().jobs[0].lastRun.kind,'sent')
+  assert.deepEqual(f.events.filter(x=>!x.startsWith('height:')),['input','send'])
+  assert.ok(!f.events.includes('height:2160'))
+})
+for(const [mode,reason] of [['gap',/不连续/],['incomplete',/昨天或更早/],['lateGap',/不连续/]]){
+  test('记录不全时停止，并限制视口高度 · '+mode,async t=>{
+    const f=await fixture(t,[{...job,skip:true}])
+    f.html=partialHistory(mode)
+    await f.app.tick()
+    const {lastRun}=f.app.service.status().jobs[0]
+    assert.equal(lastRun.kind,'error')
+    assert.match(lastRun.detail,reason)
+    assert.deepEqual(f.events.filter(x=>!x.startsWith('height:')),mode==='lateGap'?['input']:[])
+    assert.ok(f.events.filter(x=>x.startsWith('height:')).every(x=>Number(x.slice(7))<=2160))
+    if(mode==='incomplete')assert.ok(f.events.includes('height:2160'))
+    assert.equal(f.live,0)
+  })
 }
 test('回环管理页要求认证、同源、限定资源和单一身份，空闲零启动',async t=>{
   const f=await fixture(t)
