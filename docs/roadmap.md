@@ -105,9 +105,11 @@
 - [x] T76 Windows 回归、独立打包与解压验证。
 - [x] T77 模拟单核限内存服务及重启，记录实测边界。
 
-## 服务端查重
+## v0.10.1 服务端查重与双端发布
 
 - [x] T78 依赖 T38、T71。模拟会话首屏只有今天的对方消息时，在独立聊天页逐步增高视口。找到今天的己方消息即跳过，缺少旧记录或原记录消失时禁止输入。验证试运行、定时、重启与视口上限。
+- [x] T79 依赖 T78。同步版本号、下载入口、迁移和排错说明。用模拟数据刷新截图，核对 Windows 启动器版本、托盘与全量回归。
+- [x] T80 依赖 T79。按白名单检查双端安装包，验证文件内容、匿名化和校验值。Ubuntu 安装升级检查与公开下载校验见对应版本的发布说明。
 
 ## 基础功能验收
 
@@ -195,3 +197,5 @@
 | T76 | Windows 全量回归 | npm test 共 103 项通过。匿名截图已更新，解压后管理页、托盘、自启动、异常恢复通过。核对 184 项归档清单及运行时。 |
 | T77 | [Ubuntu 限额测试](https://github.com/gzxxxxxx178-ship-it/douyin-fire/actions/runs/52896741052) | 在 CPUQuota=100%、MemoryHigh=600M、MemoryMax=760M 下，5 项服务端模拟测试通过。未连接个人服务器，未验证真实网页峰值、月流量或长期稳定性。 |
 | T78 | 隔离目录、模拟会话及受限的 Ubuntu 服务 | Windows 执行 `npm test`，108 项通过。Ubuntu 隔离网络和数据目录，`node server/smoke.js` 及 `node --test tests/server.test.js` 的 10 项模拟测试通过。覆盖视口扩展查重、重启去重、连续历史、记录缺失和输入后记录变化。 |
+| T79 | v0.10.1，固定示例时钟与临时目录 | `npm test` 的 108 项测试通过。`node scripts/demo.js` 生成浅色和深色示例。解压后的管理页与托盘检查通过，启动器与清单版本一致。`tests/watchdog.ps1` 验证调度进程超时恢复、心跳及退出。 |
+| T80 | `scripts/package.ps1`、`server/package.sh` 和归档核对 | Windows 便携包 184 个文件，Linux 安装包 31 个文件。逐项核对发布清单、源码内容、运行时与依赖，检查相对链接、截图元数据和固定归档时间。[下载与 SHA-256](https://github.com/gzxxxxxx178-ship-it/douyin-fire/releases/tag/v0.10.1) |

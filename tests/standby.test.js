@@ -12,7 +12,7 @@ import {clock,storage} from '../src/scheduler.js'
 
 const html = readFileSync(new URL('./chat.html',import.meta.url),'utf8')
 const job = {name:'测试好友',id:'0:1:11:22',message:'模拟问候',time:'00:00',
-  enabled:true,checked:true,start:'2025-01-01',skip:true}
+  enabled:true,checked:true,start:'2000-01-01',skip:true}
 function fixture(t,jobs=[]) {
   const dir=mkdtempSync(join(tmpdir(),'shihuo-standby-'))
   storage(dir).write({jobs,days:{},logs:[]})
@@ -40,7 +40,7 @@ test('待机没有到期任务时不启动浏览器，按分钟唤醒',async t=>
   const controller=new AbortController()
   let launched=0,delayMs
   await standbyLoop(dir,controller.signal,{
-    now:()=>Date.parse('2026-12-20T01:01:19Z'),
+    now:()=>Date.parse('2000-03-15T01:01:19Z'),
     configure:async()=>{launched++},
     wait:async ms=>{delayMs=ms;controller.abort()}
   })

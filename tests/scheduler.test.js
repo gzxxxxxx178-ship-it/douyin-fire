@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const job = {id:'0:1:12:34', name:'小雨', time:'21:00', message:'晚安', skip:true}
-const t0 = Date.parse('2026-12-11T12:00:00Z')
+const t0 = Date.parse('2000-03-15T12:00:00Z')
 const hour = 3600000
 
 async function fixture(t, send = reserve => { reserve(); return 'sent' }) {
@@ -29,8 +29,8 @@ async function fixture(t, send = reserve => { reserve(); return 'sent' }) {
   return state
 }
 test('北京时间跨月', () => {
-  assert.deepEqual(clock(Date.parse('2026-11-30T15:59:59Z')), {day:'2026-11-30', time:'23:59', tomorrow:'2026-12-01'})
-  assert.equal(clock(Date.parse('2026-11-30T16:00:00Z')).day,'2026-12-01')
+  assert.deepEqual(clock(Date.parse('2000-04-30T15:59:59Z')), {day:'2000-04-30', time:'23:59', tomorrow:'2000-05-01'})
+  assert.equal(clock(Date.parse('2000-04-30T16:00:00Z')).day,'2000-05-01')
 })
 test('拒绝群聊、空白、多行、无效时间', () => {
   for (const patch of [{id:'0:2:12:34'}, {message:' '}, {message:'1\n2'}, {time:'24:30'}]) {

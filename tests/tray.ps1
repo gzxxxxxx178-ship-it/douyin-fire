@@ -54,7 +54,9 @@ try {
   Write-Output 'Login startup tests passed. Standby target, path change, disable and conflict handling verified.'
   $type = $assembly.GetType('Tray',$true)
   $cacheDir=New-Item -ItemType Directory -Path (Join-Path $profileDir 'Shihuo')
-  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.10.0'} | ConvertTo-Json |
+  $version=(Get-Content -LiteralPath "$root/package.json" -Raw | ConvertFrom-Json).version
+  if ($assembly.GetName().Version.ToString(3) -ne $version) {throw 'Tray version does not match package.json'}
+  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version=$version} | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $cacheDir.FullName 'updates.json')
   $tray = [Activator]::CreateInstance($type)
   $nativeNotify=$tray.Notify
