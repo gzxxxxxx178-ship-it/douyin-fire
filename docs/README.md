@@ -18,6 +18,10 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 正式使用时打开 `Shihuo.exe` 或 `Shihuo-Standby.exe`。开发调试仍可用 `npm start` 或 `node src/main.js --standby`，这两个命令会保留终端。以上入口都会读取本机计划，可能触发当天到期的真实任务。不要用正式入口做回归。
 
+## 验证托盘长提示
+
+执行 `node --test tests/progress.test.js` 检查模拟计数、两列排版和下次时间。编译后运行默认的 `tests/tray.ps1`，核对 60 个字符的正文加短标题和换行能完整写入 `NotifyIcon.Text`，超长输入保留上一次有效提示。默认测试无需移动鼠标。验证排版时可在隐藏窗口中使用 Windows XAML ToolTip 离屏渲染两种标题，检查最后一行和列间距。实际桌面外观还受系统版本和缩放比例影响。
+
 ## 验证后台恢复与提醒
 
 在 Windows 交互桌面运行 `pwsh -NoProfile -STA -File tests/tray.ps1 -InteractiveCheck`。测试在临时目录内启动托盘类，终止它创建的调度子进程，等待新的进程进入待机。检查通知分发与限频，再发出一条测试通知，打开独立 Edge 并关闭窗口，验证回到待机以及主动退出。测试不会使用个人资料或更改实际启动项。系统通知是否展示取决于 Windows 设置。

@@ -54,7 +54,7 @@ try {
   Write-Output 'Login startup tests passed. Standby target, path change, disable and conflict handling verified.'
   $type = $assembly.GetType('Tray',$true)
   $cacheDir=New-Item -ItemType Directory -Path (Join-Path $profileDir 'Shihuo')
-  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.5.0'} | ConvertTo-Json |
+  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.5.1'} | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $cacheDir.FullName 'updates.json')
   $tray = [Activator]::CreateInstance($type)
   $nativeNotify=$tray.Notify
@@ -94,6 +94,11 @@ try {
   $alerts=$type.GetField('alerts','NonPublic,Instance').GetValue($tray)
   if (!$alerts.ContainsKey('recovered')) { throw 'Recovery notification missing' }
   $receive=$type.GetMethod('Receive',[Reflection.BindingFlags]'NonPublic,Instance')
+  $longBody='今日6000|已发送1000　跳过1000|待执行1000　失败1000|待核对1000　已处理1000|下次21:30'
+  $receive.Invoke($tray,[object[]]@("stats:red:$longBody"))
+  if($icon.Text.Length -ne 63 -or $icon.Text -cne ("拾火`n"+$longBody.Replace('|',"`n"))){throw 'Long tip truncated'}
+  $receive.Invoke($tray,[object[]]@("stats:red:${longBody}0"))
+  if($icon.Text.Length -ne 63 -or !$icon.Text.EndsWith('21:30')){throw 'Oversize tip accepted'}
   $tints=@{}
   foreach ($tone in 'green','red','gray','orange') {
     $receive.Invoke($tray,[object[]]@("stats:${tone}:今日任务 6|已发送 2  跳过 1|失败 1  待执行 2|下次 21:30"))

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.5.1.0")]
 
 internal sealed class Tray : ApplicationContext
 {
@@ -112,10 +112,19 @@ internal sealed class Tray : ApplicationContext
         catch (Exception) { /* Notifications can be unavailable during sign-out. */ }
     }
 
+    static string FormatTip(string heading, string body)
+    {
+        if (body.Length==0) return heading;
+        if (heading.Length+1+body.Length>63)
+            heading=heading.Contains("待机") ? "拾火 · 待机" : "拾火 · 面板";
+        if (heading.Length+1+body.Length>63) heading="拾火";
+        return heading+"\n"+body;
+    }
+
     void UpdateTip()
     {
-        string tip = status.Text + (summary.Length==0 ? "" : "\n"+summary);
-        if (tip.Length<=63 && icon.Text!=tip) icon.Text=tip;
+        string tip=FormatTip(status.Text,summary);
+        if (icon.Text!=tip) icon.Text=tip;
     }
 
     void PaintFlame(string name)
@@ -146,7 +155,7 @@ internal sealed class Tray : ApplicationContext
             ready=true;
         } else if (line.StartsWith("stats:",StringComparison.Ordinal)) {
             string[] fields=line.Split(new char[]{':'},3);
-            if (fields.Length!=3 || fields[2].Length>51) return;
+            if (fields.Length!=3 || fields[2].Length>60) return;
             summary=fields[2].Replace('|','\n');
             PaintFlame(fields[1]);
             UpdateTip();

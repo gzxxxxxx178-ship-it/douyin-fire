@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Scheduler,LoginRequired,NetworkUnavailable} from '../src/scheduler.js'
-import {progress,reporter,trayLine} from '../src/progress.js'
+import {formatProgress,progress,reporter,trayLine} from '../src/progress.js'
 import {standbyLoop} from '../src/main.js'
 import {storage} from '../src/scheduler.js'
 import {mkdtempSync,rmSync} from 'node:fs'
@@ -86,6 +86,31 @@ test('大列表提示不超出原生托盘限制，次日才启用不误计今�
   assert.equal(tomorrow.color,'orange')
   assert.equal(tomorrow.total,0)
   assert.equal(tomorrow.when,'明日10:00')
+})
+test('托盘长提示使用完整标签、两列和独立时间行，计数占满 60 字符也不截断',()=>{
+  for (const n of [1,10,123,1000]) {
+    const text=formatProgress({state:'待核对',total:6*n,sent:n,skip:n,waiting:n,
+      failed:n,uncertain:n,legacy:n,when:'21:30'})
+    const [title,...lines]=text.split('|')
+    assert.ok(text.length<=60)
+    if (n===1000) assert.equal(text.length,60)
+    assert.ok(title.includes(String(6*n)))
+    assert.deepEqual(lines.map(line=>line.replaceAll(' ','')),[
+      '已发送'+n+'　跳过'+n,'待执行'+n+'　失败'+n,'待核对'+n+'　已处理'+n,'下次21:30'])
+  }
+})
+test('数字位数不同时对齐右列，空间不足时优先保留异常、非零项和时间',()=>{
+  const s={state:'待执行',total:1472,sent:121,skip:324,waiting:1024,
+    failed:3,uncertain:0,legacy:0,when:'21:30'}
+  assert.match(formatProgress(s),/121\u2007　跳过 324/)
+  const full={...s,state:'需登录',total:6000,sent:1000,skip:1000,waiting:1000,
+    failed:1000,uncertain:1000,legacy:1000}
+  const text=formatProgress(full)
+  assert.ok(text.length<=60)
+  assert.match(text,/需登录….*已发送1000.*跳过1000.*待执行1000.*失败1000.*待核对1000\|下次21:30$/)
+  const sparse=formatProgress({...full,total:5000,skip:0})
+  assert.doesNotMatch(sparse,/…|跳过/)
+  assert.match(sparse,/需登录.*待核对1000.*已处理1000\|下次21:30$/)
 })
 test('待机跨北京时间午夜只推送变化的统计，不唤起浏览器',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'shihuo-progress-'))

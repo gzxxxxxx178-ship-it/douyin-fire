@@ -40,17 +40,57 @@ export function progress(service) {
   return {color,state,total,sent,skip,failed,uncertain,waiting,legacy,when}
 }
 
-// The .NET Framework NotifyIcon.Text limit is 63 UTF-16 code units, including
-// the mode header. Only this aggregate goes to the tray, never user text.
+// The launcher reserves 12 UTF-16 units for the usual heading and newline.
+// For very large counts it can shorten the heading to "拾火\n" (60 left).
+export function formatProgress(s) {
+  const groups=[['已发送',s.sent],['跳过',s.skip],['待执行',s.waiting],['失败',s.failed]]
+  if (s.uncertain) groups.push(['待核对',s.uncertain])
+  if (s.legacy) groups.push(['已处理',s.legacy])
+  const title='今日任务 '+s.total
+  const important=['需登录','调度停止','待联网','执行中'].includes(s.state)
+  const headline=title+' · '+s.state
+  const compact=important ? headline : title
+  function layout(heading,space,items=groups,budget=51) {
+    const lines=[heading]
+    const widths=[]
+    for(let i=0;i<items.length;i+=2) {
+      const pair=items.slice(i,i+2).map(([name,count])=>name+space+count)
+      if (pair.length===2) widths.push(String(items[i][1]).length)
+      lines.push(pair.join('　'))
+    }
+    lines.push('下次'+space+s.when)
+    // A figure space is one digit wide. Keep the gap if padding won't fit.
+    const widest=Math.max(0,...widths)
+    const padding=widths.map(n=>'\u2007'.repeat(widest-n))
+    if (lines.join('|').length+padding.join('').length<=budget) {
+      padding.forEach((pad,i)=>{lines[i+1]=lines[i+1].replace('　',pad+'　')})
+    }
+    return lines.join('|')
+  }
+  const full=layout(headline,' ')
+  if (full.length<=51) return full
+  const spaced=layout(compact,' ')
+  if (spaced.length<=51) return spaced
+  const dense=layout(compact,'')
+  if (dense.length<=51) return dense
+
+  const nonzero=groups.filter(([,n])=>n>0)
+  const shortTitle='今日'+s.total+(important ? ' '+s.state : '')
+  const details=layout(shortTitle,'',nonzero,60)
+  if (details.length<=60) return details
+  // Even with very large lists, never slice a label, number or time in half.
+  let priority=nonzero
+  for (const omit of ['已处理','跳过','已发送']) {
+    priority=priority.filter(([name])=>name!==omit)
+    const essential=layout(shortTitle+'…','',priority,60)
+    if (essential.length<=60) return essential
+  }
+  return shortTitle+'|详情请打开管理页|下次 '+s.when
+}
+
 export function trayLine(service) {
   const s=progress(service)
-  const extra=(s.uncertain?' 待核对'+s.uncertain:'')+(s.legacy?' 已处理'+s.legacy:'')
-  let body='今日任务 '+s.total+' · '+s.state+'|已发送 '+s.sent+'  跳过 '+s.skip+
-    '|失败 '+s.failed+'  待执行 '+s.waiting+extra+'|下次 '+s.when
-  if (body.length>51) body='今日'+s.total+' '+s.state+'|发'+s.sent+' 跳'+s.skip+
-    ' 败'+s.failed+' 待'+s.waiting+extra+'|下次 '+s.when
-  if (body.length>51) body='今日'+s.total+' '+s.state+'|详情请打开管理页|下次 '+s.when
-  return 'stats:'+s.color+':'+body
+  return 'stats:'+s.color+':'+formatProgress(s)
 }
 
 export function reporter(service,emit) {
