@@ -62,7 +62,10 @@
     console.log('input:' + editor.innerText)
     if(mode==='switch') rows[0].click()
   }
-  document.querySelector('button').onclick = () => {
+  if (mode === 'svg') {
+    document.querySelector('button').outerHTML = '<div><svg data-e2e="msg-send" width="24" height="24"><path d="M0 0 L24 12 L0 24Z"/></svg></div>'
+  }
+  document.querySelector('[data-e2e="msg-send"]').onclick = () => {
     console.log('send:' + current + ':' + editor.innerText)
     append(editor.innerText,true,0,3)
     editor.innerText=''

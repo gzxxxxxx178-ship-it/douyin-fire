@@ -31,7 +31,7 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
   await p.setViewportSize({width:1180,height:820})
   const click = name => p.getByRole('button',{name,exact:true}).click()
   await t.test('读取同名好友中的指定单聊并保存，试运行不输入', async () => {
-    assert.match(await p.locator('.sub').innerText(), /0\.2\.1/)
+    assert.match(await p.locator('.sub').innerText(), /0\.2\.2/)
     await click('添加好友')
     const [chat] = await Promise.all([context.waitForEvent('page'), p.locator('#login').click()])
     await chat.locator('[data-e2e="conversation-item"]').first().waitFor()
@@ -206,9 +206,10 @@ test('管理页五个计划的全部试运行、独立试运行、批量和分�
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 })
 
-test('全部发送一次点击、倒计时取消、网页已发跳过及不同文案', {timeout:45000}, async t=>{
+test('全部发送一次点击 SVG 发送控件、倒计时取消、网页已发跳过及不同文案', {timeout:45000}, async t=>{
   const dir = mkdtempSync(join(tmpdir(),'shihuo-send-'))
   const html = readFileSync(new URL('./chat.html',import.meta.url),'utf8')
+    .replace('<meta', '<html data-mode="svg"><meta')
     .replace("if(mode==='skip')", "if(current===ids[1])")
   const actions=[]
   const {context,panel:p,service}=await start(dir,{headless:true,schedule:false,configure:async ctx=>{

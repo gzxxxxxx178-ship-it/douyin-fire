@@ -95,7 +95,16 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
       return { error: '时间、草稿或发送按钮异常，已停止。' }
     }
     const previous = history.at(-1).key
-    buttons[0].click()
+    // The chat page can attach its click handler directly to an SVG icon.
+    // Dispatch exactly once, in the same task as the recipient and draft checks.
+    const button = buttons[0]
+    if (button.closest(':disabled, [aria-disabled="true"], [inert]')) {
+      return { error: '发送控件当前不可用，已停止。' }
+    }
+    if (typeof button.click === 'function') button.click()
+    else if (button instanceof SVGElement) {
+      button.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, composed:true, view:window}))
+    } else return { error: '无法识别发送控件，已停止。' }
     return { before: previous }
   }
   if (text(editor) || editor.querySelector('img,video,[contenteditable="false"]')) {
