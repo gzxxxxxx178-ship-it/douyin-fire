@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.2.0")]
 
 internal sealed class Tray : ApplicationContext
 {

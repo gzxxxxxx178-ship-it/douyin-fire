@@ -77,7 +77,7 @@ export class Scheduler {
     return { day, time, busy: this.busy, fault: this.fault, logs, revision:this.revision,
       loginHold:!!this.data.loginHold, restored:this.data.restoredDay===day,
       backupIssue:!!this.store.backupIssue,
-      retryAt:this.retryAfter>this.now() ? clock(this.retryAfter).time : '',
+      retryAt:this.retryAfter>this.now() ? new Date(this.retryAfter + 8 * 3600000).toISOString().slice(11,19) : '',
       batch: this.batch && {...this.batch}, checking: this.checking,
       jobs: jobs.map(j => ({ ...j, today: days[j.id] === day,
         missed:missed(j,this.data,day,time),
@@ -86,11 +86,11 @@ export class Scheduler {
         uncertain: days[j.id] === day && j.pendingDay === day,
         next: days[j.id] === day || j.start >= tomorrow ? '明天' : '今天' })) }
   }
-  persist(change) {
+  persist(change, {plansChanged=false} = {}) {
     const next = structuredClone(this.data)
     change(next)
     const issue=this.store.backupIssue
-    try { this.store.write(next) } catch {
+    try { this.store.write(next, plansChanged) } catch {
       this.fault = true
       this.alert('storage')
       this.changed()
@@ -287,7 +287,7 @@ export class Scheduler {
             else s.jobs.push(plan)
           }
           s.jobs.sort((a,b) => a.time.localeCompare(b.time))
-        })
+        }, {plansChanged:true})
         this.binding = null
         this.batch = null
         if (!retimed) return 'check'
@@ -312,7 +312,7 @@ export class Scheduler {
         return await this.run(once, 'once')
       }
       if (op === 'remove') {
-        this.persist(s => { s.jobs = s.jobs.filter(j => j.id !== input.id) })
+        this.persist(s => { s.jobs = s.jobs.filter(j => j.id !== input.id) }, {plansChanged:true})
         this.batch = null
         return
       }
@@ -356,7 +356,7 @@ export class Scheduler {
         const midnight=Date.parse(day+'T00:00:00+08:00')+86400000
         const lastTry=now<midnight-60000 ? midnight-60000 : midnight
         this.retryDate=day
-        this.retryAfter=Math.min(now-now%60000+minutes*60000,lastTry)
+        this.retryAfter=Math.min(now+minutes*60000,lastTry)
         detail = '暂时无法连接抖音，未发送。当日稍后自动重试。'
         const last = this.data.logs[0]
         if (last?.kind !== 'deferred' || last.day !== day) {
@@ -402,6 +402,12 @@ export class Scheduler {
       }
     })
     return {detail, kind, skipped, loginRequired, uncertain:locked && kind==='error'}
+  }
+  async drain(signal) {
+    while (!signal?.aborted && await this.tick()) {
+      // Let queued pause/exit commands run even for local skips.
+      await new Promise(resolve => setImmediate(resolve))
+    }
   }
   async tick() {
     if (this.closing || this.busy || this.fault) return

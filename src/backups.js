@@ -44,7 +44,7 @@ export function planStorage(dir,validate,today) {
       if (!scanned) scan()
       if (!latest && !data.jobs.length) return
       const jobs=plans(data.jobs)
-      if (latest && JSON.stringify(jobs)===JSON.stringify(latest.jobs)) return
+      if (latest && JSON.stringify(jobs)===JSON.stringify(latest.jobs)) { backupIssue=false; return }
       const seq=(latest?.seq??0)+1
       mkdirSync(folder,{recursive:true})
       atomic(slot(seq%3),{seq,jobs})
@@ -93,9 +93,9 @@ export function planStorage(dir,validate,today) {
       atomic(file,state)
       return state
     },
-    write(data) {
+    write(data, plansChanged = true) {
       atomic(file,data)
-      snapshot(data)
+      if (plansChanged || backupIssue || !scanned) snapshot(data)
     }
   }
 }

@@ -74,7 +74,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     }
     const closed = new Promise(resolve => context.once('close',async () => {
       service.closing=true
-      clearInterval(timer)
+      clearTimeout(timer)
       await Promise.allSettled([...operations])
       resolve(standby)
     }))
@@ -103,7 +103,8 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       if (op === 'standby') {
         if (!allowStandby || settingStartup || service.busy || service.fault) return {error:'当前无法待机，请等任务结束后再试。'}
         standby = true
-        clearInterval(timer)
+        service.closing = true
+        clearTimeout(timer)
         setImmediate(() => context.close().catch(()=>{}))
         return {}
       }
@@ -120,12 +121,18 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     })
     await panel.goto(home)
     await panel.bringToFront()
-    if (schedule) timer = setInterval(() => {
-      track(service.tick()).catch(() => { service.fault = true; changed() }).finally(publish)
-    }, 10000)
+    const poll = async () => {
+      try { await track(service.drain()) }
+      catch { service.fault = true; changed() }
+      publish()
+      if (!service.closing && !standby && !service.fault) {
+        timer = setTimeout(poll, nextPoll(service, 10000))
+      }
+    }
+    if (schedule) timer = setTimeout(poll, 10000)
     panel.on('close', () => {
       service.closing=true
-      clearInterval(timer)
+      clearTimeout(timer)
       context.close().catch(() => {})
     })
     return {context, panel, service, closed}
@@ -133,6 +140,11 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     await context.close()
     throw error
   }
+}
+
+function nextPoll(service, interval) {
+  const remaining = service.retryAfter - service.now()
+  return remaining > 0 ? Math.min(interval, remaining) : interval
 }
 
 // Standby never opens the panel. The browser only exists while due jobs run.
@@ -154,16 +166,14 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait,
     interrupt=new AbortController()
     publish()
     try {
-      while (!signal.aborted && await service.tick()) {
-        // Reuse one browser for simultaneous tasks. Each job has a fresh tab.
-      }
+      await service.drain(signal)
     } finally {
       if (context) await context.close()
       context = undefined
     }
     if (signal.aborted) break
     if (service.fault) throw new Notice('待机调度失败。')
-    if (!interrupt.signal.aborted) await sleep(60000 - (now() % 60000))
+    if (!interrupt.signal.aborted) await sleep(nextPoll(service, 60000 - (now() % 60000)))
   }
 }
 

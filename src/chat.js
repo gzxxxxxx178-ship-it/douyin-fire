@@ -67,11 +67,25 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
   // The web editor keeps U+200B caret markers even when it is empty.
   // Preserve internal joiners (e.g. emoji) and all actual draft content.
   const text = el => el.innerText.replaceAll('\xa0', ' ').replace(/^[\s\u200b]+|[\s\u200b]+$/g, '')
+  const hasAttachment = () => editor.querySelector('img,video,audio,[contenteditable="false"]')
+  const now = Date.now()
+  function timestamp(value) {
+    // Numeric strings must not go through Date.parse (which can infer a year).
+    if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+    let ms
+    if (Number.isSafeInteger(value)) ms = value < 1e11 ? value * 1000 : value
+    else if (value instanceof Date || (typeof value === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))) {
+      ms = new Date(value).getTime()
+    }
+    // Reject epoch placeholders, unknown units and excessive clock skew.
+    return ms >= 946684800000 && ms <= now + 60000 ? ms : NaN
+  }
   const nodes = all('[data-e2e="msg-item-content"]')
   const history = nodes.map(el => {
     const msg = prop(el, 'message')
     const mine = el.closest('.MessageBoxContentisFromMe')
-    const ms = new Date(msg?.createdAt).getTime()
+    const ms = timestamp(msg?.createdAt)
     const status = mine?.querySelector('.semi-spin,[data-icon="spin"],[class*="im-saas-message-spin"],[aria-label*="重试"],[title*="重试"],[class*="SendStatusretry"],[class*="sendFailed"]')
     return { el, mine, status, ms, room: String(msg?.conversationId), key: String(msg?.serverId || ''),
       date: Number.isFinite(ms) ? new Date(ms + 28800000).toISOString().slice(0,10) : '' }
@@ -94,7 +108,7 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
   const buttons = all('[data-e2e="msg-send"], .messageMsgInputpublishBtn')
   if (op === 'send') {
     if (new Date(Date.now() + 28800000).toISOString().slice(0,10) !== day ||
-        text(editor) !== message || buttons.length !== 1 || buttons[0].disabled ||
+        hasAttachment() || text(editor) !== message || buttons.length !== 1 || buttons[0].disabled ||
         buttons[0].getAttribute('aria-disabled') === 'true') {
       return { error: '时间、草稿或发送按钮异常，已停止。' }
     }
@@ -111,7 +125,7 @@ function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
     } else return { error: '无法识别发送控件，已停止。' }
     return { before: previous }
   }
-  if (text(editor) || editor.querySelector('img,video,[contenteditable="false"]')) {
+  if (text(editor) || hasAttachment()) {
     return { error: '输入框有草稿，请处理后再试。' }
   }
   if (op === 'focus') editor.focus()

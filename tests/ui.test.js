@@ -61,6 +61,16 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
     for (mode of ['mixedDraft','imageDraft']) await assert.rejects(probe(),/草稿/)
     assert.deepEqual(actions,[])
   })
+  await t.test('秒级记录也查重，异常时间不输入，输入后出现图片不点击',async () => {
+    const attempt=()=>service.chat.process({...job,skip:true},clock(now).day,false,()=>{})
+    mode='seconds'
+    assert.equal(await attempt(),'skip')
+    for (mode of ['future','zero']) await assert.rejects(attempt(),/时间/)
+    assert.deepEqual(actions,[])
+    mode='lateImage'
+    await assert.rejects(attempt(),/草稿/)
+    assert.deepEqual(actions.splice(0),['input:晚上好'])
+  })
   await t.test('初始未选中，标题接收指针事件，选中和消息分批加载',async () => {
     mode='delayed'
     assert.equal(await service.chat.process(job,clock(now).day,true),'ready')

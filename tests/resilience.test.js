@@ -164,6 +164,7 @@ test('从统一暂停恢复后改时间，已聊记录只跳过当天，不再�
 
 test('断网按 1、2、5、10 分钟退避，联网提前恢复，跨日重置',async t=>{
   const f=fixture(t), app=f.app
+  f.time+=59990
   let attempts=0
   f.chat.process=async()=>{attempts++;throw new NetworkUnavailable()}
   for (const minutes of [1,2,5,10,10]) {
@@ -196,6 +197,7 @@ test('断网按 1、2、5、10 分钟退避，联网提前恢复，跨日重置'
 })
 test('模拟连续断网一小时，9 次到期检查，重连只处理一次',async t=>{
   const f=fixture(t)
+  f.time+=59990
   let attempts=0
   f.chat.process=async()=>{attempts++;throw new NetworkUnavailable()}
   for(let i=0;i<60;i++) {await f.app.tick(); f.time+=60000}
@@ -353,6 +355,11 @@ test('主配置丢失可恢复，所有快照损坏时停止，备份写入失�
   assert.equal(other.app.status().backupIssue,true)
   other.chat.process=async(j,d,c,lock)=>{lock();return 'sent'}
   await other.app.action('once',{...job,...confirmed})
+  unlinkSync(join(other.dir,'backups'))
+  other.chat.process=async()=> 'ready'
+  await other.app.action('check',job)
+  assert.equal(other.app.status().backupIssue,false)
+  assert.equal(readdirSync(join(other.dir,'backups')).length,1)
   assert.equal(other.boot().data.days[job.id],day)
 })
 test('托盘私有输入流可在待机暂停与恢复，发送的控制摘要没有个人字段',async t=>{
@@ -378,4 +385,50 @@ test('托盘私有输入流可在待机暂停与恢复，发送的控制摘要�
     for (const line of records) assert.doesNotMatch(line,/示例|0:1:/)
     assert.ok(records.some(l=>l.startsWith('controls:01')))
   } finally {input.end();await done}
+})
+
+test('连续处理 200 项同时间计划，串行落锁，执行状态不触发快照，重启无重复',async t=>{
+  const jobs=Array.from({length:200},(_,i)=>({...job,id:'0:1:11:'+(1000+i)}))
+  const {app,chat,dir,boot}=fixture(t,jobs)
+  const calls=[], writes=[]
+  const write=app.store.write
+  app.store.write=(data,changed)=>{writes.push(changed);write(data,changed)}
+  let running=false
+  chat.process=async (j,date,check,reserve)=>{
+    assert.equal(running,false)
+    running=true
+    calls.push(j.id)
+    reserve()
+    await setImmediate()
+    running=false
+    return 'sent'
+  }
+  await Promise.all([app.drain(),app.drain()])
+  assert.deepEqual(calls,jobs.map(j=>j.id))
+  assert.deepEqual(writes,Array(400).fill(false))
+  assert.equal(app.data.logs.length,50)
+  assert.equal(readdirSync(join(dir,'backups')).length,1)
+  const restarted=boot()
+  assert.equal(progress(restarted).sent,200)
+  await restarted.drain()
+  assert.equal(calls.length,200)
+  await app.action('remove',jobs[0])
+  assert.equal(writes.at(-1),true)
+  assert.equal(readdirSync(join(dir,'backups')).length,2)
+})
+
+test('连续调度在两项之间响应暂停、退出和跨日',async t=>{
+  for (const reason of ['pause','exit','midnight']) {
+    const f=fixture(t,[job,second]), ctrl=new AbortController()
+    let calls=0
+    f.chat.process=async()=>{
+      calls++
+      if(reason==='pause') setImmediate().then(()=>f.app.action('pauseAll'))
+      if(reason==='exit') ctrl.abort()
+      if(reason==='midnight') f.time=Date.parse('2000-04-02T00:00:00+08:00')
+      return 'skip'
+    }
+    await f.app.drain(ctrl.signal)
+    assert.equal(calls,1,reason)
+  }
 })

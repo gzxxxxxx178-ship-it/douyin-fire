@@ -163,7 +163,7 @@ test('登录过期时只打开一次聊天页，错误账号不会恢复，原�
 test('待机断网时每次检查后释放 Edge，收到联网事件即重新核对，不等待退避到期',{timeout:45000},async t=>{
   const dir=fixture(t,{jobs:[{...job,skip:true}]})
   const ctrl=new AbortController()
-  let now=time,opened=0,closed=0,connected=false,service,wake
+  let now=time+45000,opened=0,closed=0,connected=false,service,wake
   const waits=[]
   await standbyLoop(dir,ctrl.signal,{
     now:()=>now,
@@ -183,11 +183,12 @@ test('待机断网时每次检查后释放 Edge，收到联网事件即重新核
       waits.push(ms)
       if(connected){ctrl.abort();return}
       now+=ms
-      if(waits.length===3) {
+      if(waits.length===2) assert.deepEqual(waits,[15000,45000])
+      if(waits.length===5) {
         assert.equal(opened,2)
         assert.equal(service.retryAfter,now)
       }
-      if(waits.length===4) {
+      if(waits.length===6) {
         assert.equal(opened,3)
         assert.ok(service.retryAfter>now)
         connected=true
@@ -199,4 +200,20 @@ test('待机断网时每次检查后释放 Edge，收到联网事件即重新核
   assert.equal(opened,4)
   assert.equal(closed,4)
   assert.equal(storage(dir).load().jobs[0].lastRun.kind,'skip')
+})
+
+test('管理页同一轮定时检查连续处理两个到期计划',{timeout:35000},async t=>{
+  const dir=fixture(t,{jobs:[job,other]})
+  const app=await start(dir,{headless:true,configure:ctx=>ctx.route('**/*',r=>r.abort())})
+  try {
+    app.service.now=()=>time
+    const calls=[]
+    app.service.chat.process=async j=>{
+      calls.push({id:j.id,at:performance.now()})
+      return 'skip'
+    }
+    await app.panel.locator('.stat.skip b').filter({hasText:'2'}).waitFor({timeout:25000})
+    assert.deepEqual(calls.map(c=>c.id),[job.id,other.id])
+    assert.ok(calls[1].at-calls[0].at<5000)
+  } finally { await app.context.close() }
 })
