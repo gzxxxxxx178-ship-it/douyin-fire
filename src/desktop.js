@@ -35,7 +35,7 @@ export async function claimProfile(dir, wake, bringForward = true) {
   }
 }
 
-export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=false,onPanel,onSleep,configure,trayInput}) {
+export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=false,onPanel,onSleep,configure,trayInput,updater,alert}) {
   let active, controller
   let exiting = false
   const wake = () => {
@@ -52,6 +52,7 @@ export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=f
     active?.context.close().catch(()=>{})
   }
   const input = trayInput && createInterface({input:trayInput,terminal:false})
+  const stopUpdates=updater?.start()
   input?.on('line', line => {
     if (line === 'wake') wake()
     if (line === 'exit') quit()
@@ -65,7 +66,7 @@ export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=f
         console.log(input ? 'standby' : '省内存待机中。保留此窗口，按回车或再次启动拾火可恢复管理页。')
         controller = new AbortController()
         onSleep?.()
-        await standbyLoop(dir,controller.signal,{configure})
+        await standbyLoop(dir,controller.signal,{configure,alert})
         controller = undefined
         if (exiting) break
       }
@@ -74,13 +75,15 @@ export async function runDesktop(dir,{start,standbyLoop,standby=false,headless=f
         await active.context.close()
         break
       }
-      console.log(input ? 'panel' : '拾火正在运行。关闭管理页或此窗口将停止调度。')
+      console.log(input ? 'panel' : '拾火正在运行。关闭管理页将进入待机，关闭此终端将停止调度。')
       onPanel?.(active)
-      standby = await active.closed
+      const requested = await active.closed
+      standby = true
       active = undefined
-      if (!standby) break
+      if (!requested && !exiting && input) console.log('panel-closed')
     }
   } finally {
+    stopUpdates?.()
     input?.off('close',quit)
     input?.close()
     trayInput?.destroy()

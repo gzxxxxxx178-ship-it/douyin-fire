@@ -18,6 +18,12 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 正式使用时打开 `Shihuo.exe` 或 `Shihuo-Standby.exe`。开发调试仍可用 `npm start` 或 `node src/main.js --standby`，这两个命令会保留终端。以上入口都会读取本机计划，可能触发当天到期的真实任务。不要用正式入口做回归。
 
+## 验证后台恢复与提醒
+
+在 Windows 交互桌面运行 `pwsh -NoProfile -STA -File tests/tray.ps1 -InteractiveCheck`。测试在临时目录内启动托盘类，终止它创建的调度子进程，等待新的进程进入待机。检查通知分发与限频，再发出一条测试通知，打开独立 Edge 并关闭窗口，验证回到待机以及主动退出。测试不会使用个人资料或更改实际启动项。系统通知是否展示取决于 Windows 设置。
+
+用 `npm test` 验证关窗后定时执行、未登录的模拟页、失败补发、待核对锁与旧记录兼容。版本检查通过模拟响应覆盖网络失败、缓存和无效版本。更新查询与好友配置分别存储，发布时同步 package.json、锁文件、管理页和两个启动器的版本。
+
 ## 验证 Alt+Tab
 
 运行 `node --test tests/standby.test.js` 检查拾火专用 Edge 的启动参数和待机关闭流程。无头测试无法验证 Windows 的实际卡片。复测时在原本就显示标签页的 Windows 环境使用两个临时配置目录。用不带拾火参数的 Edge 打开三个有不同标题的本地标签页，确认 Alt+Tab 可逐个切换。另用 `start(dir,{schedule:false,allowStandby:true})` 启动管理页，再用返回的 `context.newPage()` 添加三个不同标题的模拟页。检查拾火只占一张卡片，普通 Edge 标签页仍可切换。点击省内存待机并确认，检查拾火卡片全部消失。重复两次，结束后清理临时目录。
@@ -41,7 +47,7 @@ node scripts/demo.js
 pwsh -NoProfile -File scripts/package.ps1
 ```
 
-产物为 dist/Shihuo-win-x64.zip。程序无安装程序或自动更新。替换版本前先退出并备份本机配置，不要把数据目录放入分发包。
+产物为 dist/Shihuo-win-x64.zip。程序会自动检查新版，安装仍需手动进行。替换版本前从托盘退出并备份本机配置，不要把数据目录放入分发包。
 
 ## 维护
 

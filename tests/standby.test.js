@@ -119,6 +119,51 @@ for (const [login,offline] of [['11:00',false],['11:30',false],['11:30',true]]) 
     assert.ok(store.load().jobs.every(j=>store.load().days[j.id]===day))
   })
 }
+test('关闭管理页后保留到期任务，待机执行模拟会话一次再从托盘退出',{timeout:60000},async t=>{
+  const dir=fixture(t,[job])
+  const input=new PassThrough(), sent=[]
+  const done=runDesktop(dir,{headless:true,trayInput:input,start:(dir,o)=>start(dir,{...o,schedule:false}),
+    onPanel:app=>app.panel.close().catch(()=>{}), configure:async ctx=>{
+      ctx.on('console',m=>{if(m.text().startsWith('send:')) sent.push(m.text())})
+      await ctx.route('**/*',route=>route.request().url()===CHAT ?
+        route.fulfill({contentType:'text/html',body:html}):route.abort())
+    },standbyLoop:(dir,signal,o)=>standbyLoop(dir,signal,{...o,wait:async()=>input.write('exit\n')})})
+  await done
+  assert.equal(sent.length,1)
+  assert.equal(storage(dir).load().days[job.id],clock().day)
+})
+test('模拟登录过期后暂停，管理页强制去重补发，检查新版和断网提示',{timeout:45000},async t=>{
+  const dir=fixture(t,[job]), alerts=[], sent=[]
+  let expired=true
+  const app=await start(dir,{schedule:false,headless:true,alert:kind=>alerts.push(kind),
+    startup:async()=>'off',updater:{status:async()=>({status:'available',version:'9.9.9'}),
+      check:async()=>({status:'offline'})},
+    configure:async ctx=>{
+      ctx.on('console',m=>{if(m.text().startsWith('send:')) sent.push(m.text())})
+      await ctx.route('**/*',route=>route.request().url()===CHAT ?
+        route.fulfill({contentType:'text/html',body:expired?'<button data-e2e="login-button">登录抖音</button>':html}):route.abort())
+    }})
+  const p=app.panel
+  try {
+    p.setDefaultTimeout(8000)
+    await p.locator('#release').waitFor()
+    assert.match(await p.locator('#update-info').innerText(),/9.9.9/)
+    await p.locator('#check-update').click()
+    await p.getByText('暂时无法检查，请稍后重试').waitFor()
+    assert.equal((await app.service.tick()).kind,'error')
+    assert.deepEqual(alerts,['login'])
+    assert.equal(sent.length,0)
+    expired=false
+    await p.getByRole('button',{name:'补发一次'}).click()
+    assert.ok(await p.locator('#once-skip').isChecked() && await p.locator('#once-skip').isDisabled())
+    await p.locator('#once-send').click()
+    await p.locator('.event.sent').waitFor()
+    assert.equal(sent.length,1)
+    assert.equal((await app.service.action('sendAllOnce',{day:clock().day,confirmed:true})).skip,1)
+    assert.equal(sent.length,1)
+    assert.equal(app.service.status().jobs[0].enabled,false)
+  } finally {await app.context.close()}
+})
 test('同一资料目录只有一个实例，再次启动触发唤醒',async t=>{
   const dir=fixture(t)
   const wake=Promise.withResolvers()
@@ -200,12 +245,15 @@ test('管理页控制登录自启，刷新后回读，能修复旧路径且不�
     assert.deepEqual(storage(dir).load(),before)
   } finally {await context.close()}
 })
-test('真实管理页待机、再次启动唤醒、手动关闭退出，隐藏定时任务不触发', {timeout:40000},async t=>{
+test('真实管理页待机、再次启动唤醒、关窗自动待机且显式退出才停止', {timeout:60000},async t=>{
   const dir=fixture(t,[{...job,enabled:false}])
   const first=Promise.withResolvers(), second=Promise.withResolvers(), sleeping=Promise.withResolvers()
   let count=0
-  const done=runDesktop(dir,{headless:true,start,standbyLoop,
-    onPanel:app=>{(count++===0?first:second).resolve(app)},onSleep:sleeping.resolve})
+  const input=new PassThrough(), asleepAgain=Promise.withResolvers()
+  const done=runDesktop(dir,{headless:true,start,standbyLoop,trayInput:input,
+    onPanel:app=>{(count++===0?first:second).resolve(app)},
+    onSleep:()=>{(count===1?sleeping:asleepAgain).resolve()}})
+  t.after(()=>input.end())
   const app=await Promise.race([first.promise,done])
   await app.panel.locator('#standby').click()
   await app.panel.locator('#no').click()
@@ -227,5 +275,8 @@ test('真实管理页待机、再次启动唤醒、手动关闭退出，隐藏�
     await delay(1800)
     assert.equal(await resumed.panel.evaluate(()=>window.polls),0)
   } finally { await resumed.panel.close() }
+  await asleepAgain.promise
+  assert.equal(await claimProfile(dir,assert.fail,false),null)
+  input.write('exit\n')
   await done
 })

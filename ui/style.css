@@ -45,4 +45,8 @@ aside>.card:last-child{flex:1}
 #startup[aria-checked=true]{background:var(--orange)}
 #startup[aria-checked=true]:before{transform:translateX(20px)}
 #startup-fix{font-size:13px;margin-top:10px;height:32px}
+#update-row{margin-top:14px;padding-top:14px;border-top:1px solid #eee8e5;gap:8px;justify-content:space-between}
+#update-row small,#release{display:block;line-height:1.6}
+#release{font-size:13px;color:#ac3819}
+#check-update{height:32px;font-size:13px;flex:none}
 @media(max-width:850px){aside{display:contents}#startup-card{grid-row:1;padding:16px}}

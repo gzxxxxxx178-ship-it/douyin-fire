@@ -8,11 +8,19 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.3.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
 
 internal sealed class Tray : ApplicationContext
 {
-    readonly Process node = new Process();
+    Process node;
+    readonly Timer retry = new Timer();
+    readonly int[] delays = {2000,8000,30000};
+    int failures;
+    DateTime launched;
+    bool ready;
+    public Action<string,ToolTipIcon> Notify;
+    readonly System.Collections.Generic.Dictionary<string,DateTime> alerts =
+        new System.Collections.Generic.Dictionary<string,DateTime>();
     readonly NotifyIcon icon = new NotifyIcon();
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly Control dispatch = new Control();
@@ -45,17 +53,8 @@ internal sealed class Tray : ApplicationContext
     public Tray()
     {
         var launcher = typeof(Tray).Assembly.Location;
-        var root = Path.GetDirectoryName(launcher);
-        var bundled = Path.Combine(root, "runtime", "node.exe");
         bool standby = Path.GetFileNameWithoutExtension(launcher)
             .EndsWith("-Standby",StringComparison.OrdinalIgnoreCase);
-        node.StartInfo = new ProcessStartInfo {
-            FileName = File.Exists(bundled) ? bundled : "node.exe",
-            WorkingDirectory = root,
-            Arguments = "src/main.js --tray" + (standby ? " --standby" : ""),
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-        };
         dispatch.CreateControl();
         status = menu.Items.Add("拾火 · 启动中");
         status.Enabled = false;
@@ -64,33 +63,140 @@ internal sealed class Tray : ApplicationContext
         menu.Items.Add("退出并停止调度",null,delegate { Send("exit"); });
         icon.ContextMenuStrip = menu;
         icon.Icon = MakeIcon();
+        Notify=delegate(string text,ToolTipIcon level) { icon.ShowBalloonTip(6000,"拾火 · 续火助手",text,level); };
         icon.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
             if (e.Button == MouseButtons.Left) Send("wake");
         };
-        node.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-            if (e.Data == "panel" || e.Data == "standby")
-                dispatch.BeginInvoke((Action)delegate {
-                    if (stopping) return;
-                    status.Text = icon.Text = e.Data == "panel" ? "拾火 · 管理页已打开" : "拾火 · 省内存待机";
-                    icon.Visible = true;
-                });
+        icon.BalloonTipClicked += delegate { Send("wake"); };
+        retry.Tick += delegate {
+            retry.Stop();
+            if (stopping || disposed) return;
+            try { Launch(true); }
+            catch { Recover(); }
         };
-        node.EnableRaisingEvents = true;
-        node.Exited += delegate {
-            dispatch.BeginInvoke((Action)delegate {
-                icon.Visible = false;
-                if (node.ExitCode != 0 && !stopping) ShowFailure();
+        Launch(standby);
+    }
+
+    // Only lifecycle codes are written here. Never log child output or arguments.
+    void Record(string code)
+    {
+        try {
+            string dir = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Shihuo");
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir,"lifecycle.log");
+            if (File.Exists(file) && new FileInfo(file).Length > 32768) File.WriteAllText(file,"");
+            File.AppendAllText(file,DateTime.UtcNow.ToString("u")+" "+code+Environment.NewLine);
+        } catch (Exception) { /* Diagnostics are optional. */ }
+    }
+
+    void Alert(string kind)
+    {
+        string text;
+        switch (kind) {
+            case "login": text = "抖音需要重新登录。打开管理页登录后，请核对已暂停的计划。"; break;
+            case "failed": text = "任务未进入发送阶段。请查看执行记录，排查后再手动补发。"; break;
+            case "offline": text = "暂时无法连接抖音，未发送。当天恢复联网后将自动重试。"; break;
+            case "uncertain": text = "发送结果待核对，今天不会再次发送。请查看抖音聊天记录。"; break;
+            case "storage": text = "本地记录写入失败，调度已停止。请检查磁盘并重启拾火。"; break;
+            case "update": text = "发现新版。打开管理页查看 GitHub 更新说明。"; break;
+            case "recovered": text = "调度进程已恢复，正在省内存待机。请核对中断时的执行记录。"; break;
+            default: return;
+        }
+        DateTime last;
+        if (alerts.TryGetValue(kind,out last) && (DateTime.UtcNow-last).TotalMinutes<5) return;
+        alerts[kind]=DateTime.UtcNow;
+        icon.Visible=true;
+        try { Notify(text,
+            kind=="update" || kind=="recovered" ? ToolTipIcon.Info : ToolTipIcon.Warning); }
+        catch (Exception) { /* Notifications can be unavailable during sign-out. */ }
+    }
+
+    void Receive(string line)
+    {
+        if (line == "panel" || line == "standby") {
+            status.Text = icon.Text = line == "panel" ? "拾火 · 管理页已打开" : "拾火 · 省内存待机";
+            icon.Visible = true;
+            Record(line);
+            if (!ready && failures>0) Alert("recovered");
+            ready=true;
+        } else if (line=="panel-closed") Record("panel-closed");
+        else if (line.StartsWith("alert:",StringComparison.Ordinal)) Alert(line.Substring(6));
+    }
+
+    void Recover()
+    {
+        if (stopping || disposed) return;
+        if (failures>=delays.Length) {
+            Record("recovery-limit");
+            icon.Visible=false;
+            MessageBox.Show("调度连续异常，已停止恢复。请检查磁盘、程序文件和本地配置，然后重新启动拾火。",
+                "拾火",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            ExitThread();
+            return;
+        }
+        icon.Visible=true;
+        status.Text=icon.Text="拾火 · 正在恢复调度";
+        retry.Interval=delays[failures++];
+        retry.Start();
+    }
+
+    void Post(Action action)
+    {
+        try { dispatch.BeginInvoke((Action)delegate { if (!disposed) action(); }); }
+        catch (InvalidOperationException) { /* The tray was already disposed. */ }
+    }
+
+    void Launch(bool standby)
+    {
+        string root = Path.GetDirectoryName(typeof(Tray).Assembly.Location);
+        string bundled = Path.Combine(root, "runtime", "node.exe");
+        ready=false;
+        launched=DateTime.UtcNow;
+        var child = new Process();
+        node=child;
+        child.StartInfo = new ProcessStartInfo {
+            FileName = File.Exists(bundled) ? bundled : "node.exe",
+            WorkingDirectory = root,
+            Arguments = "src/main.js --tray" + (standby ? " --standby" : ""),
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        child.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+            if (e.Data!=null) Post(delegate { if (!stopping && node==child) Receive(e.Data); });
+        };
+        child.EnableRaisingEvents=true;
+        child.Exited += delegate { Post(delegate {
+            if (node!=child) return;
+            if (stopping || (!ready && child.ExitCode==0)) {
+                if (stopping) Record("exit-requested");
+                icon.Visible=false;
                 ExitThread();
-            });
-        };
-        node.Start();
-        node.BeginErrorReadLine();
-        node.BeginOutputReadLine();
+                return;
+            }
+            if ((DateTime.UtcNow-launched).TotalMinutes>=10) failures=0;
+            Record("worker-exit "+child.ExitCode);
+            child.Dispose();
+            node=null;
+            Recover();
+        }); };
+        try { child.Start(); }
+        catch { child.Dispose(); node=null; throw; }
+        child.BeginErrorReadLine();
+        child.BeginOutputReadLine();
     }
 
     void Send(string request)
     {
-        if (stopping || node.HasExited) return;
+        if (stopping) return;
+        if (node==null || node.HasExited) {
+            if (request=="exit") {
+                stopping=true;
+                retry.Stop();
+                Record("exit-requested");
+                ExitThread();
+            }
+            return;
+        }
         try {
             node.StandardInput.WriteLine(request);
             if (request == "exit") {
@@ -105,13 +211,14 @@ internal sealed class Tray : ApplicationContext
     {
         if (disposing && !disposed) {
             disposed = true;
+            retry.Dispose();
             icon.Visible = false;
             var flame = icon.Icon;
             icon.Dispose();
             if (flame != null) flame.Dispose();
             menu.Dispose();
             dispatch.Dispose();
-            node.Dispose();
+            if (node!=null) node.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -136,6 +136,38 @@ test('磁盘写入失败时停止调度', async t => {
 })
 
 const once = {id:job.id, day:clock(t0).day, confirmed:true, message:'本次问候', skip:false}
+test('发送前故障不占当日次数，重启后手动补发必须复查网页，未知结果不解锁',async t=>{
+  const f=await fixture(t,()=>{throw Error('mock')})
+  await f.enable()
+  f.time+=hour
+  const events=[]
+  f.app.alert=code=>events.push(code)
+  assert.equal((await f.app.tick()).kind,'error')
+  const app=f.boot()
+  app.alert=code=>events.push(code)
+  const before=app.status().jobs[0]
+  assert.ok(before.retry && !before.enabled && !before.today)
+  assert.equal(await app.tick(),undefined)
+  let checked
+  app.chat.process=async (j,d,c,reserve)=>{checked=j.skip;reserve();throw Error('no receipt')}
+  assert.equal((await app.action('once',once)).kind,'error')
+  assert.equal(checked,true)
+  assert.deepEqual(events,['failed','uncertain'])
+  const after=f.boot().status().jobs[0]
+  assert.ok(after.uncertain && after.today && !after.retry)
+  await assert.rejects(f.boot().action('once',once),/已处理/)
+})
+test('已聊后的批量预览和执行都跳过，旧版当日锁继续生效',async t=>{
+  const f=await fixture(t)
+  f.app.chat.process=async()=>'skip'
+  await f.app.action('check',job)
+  const status=f.boot().status().jobs[0]
+  assert.ok(status.skipBatch && !status.today)
+  f.app.chat.process=assert.fail
+  assert.equal((await f.app.action('sendAllOnce',{day:once.day,confirmed:true})).skip,1)
+  f.app.persist(s=>{s.days[job.id]=once.day})
+  await assert.rejects(f.boot().action('once',once),/已处理/)
+})
 test('单次发送校验明确确认、日期、收件人与文案',async t => {
   const f = await fixture(t)
   for (const patch of [{confirmed:false},{day:'2000-01-01'},{id:'0:1:1:2'},{message:'  '},{skip:null}]) {

@@ -70,7 +70,9 @@ function sendOnce(j, day) {
   const input = $('once-message')
   $('recipient').textContent = '发给「' + j.name + '」'
   input.value = j.message
-  $('once-skip').checked = j.skip
+  $('once-title').textContent = j.retry ? '补发一次' : '发送一次'
+  $('once-skip').checked = j.retry || j.skip
+  $('once-skip').disabled = j.retry
   $('once-cancel').onclick = () => dialog.close()
   $('once-send').onclick = handler(async () => {
     if (!dialog.open) return
@@ -97,7 +99,8 @@ function countdown(jobs) {
   const dialog = $('countdown')
   $('recipients').replaceChildren(...jobs.map(j => {
     const row = element('div','','recipient')
-    row.append(element('strong', j.name), element('span',j.today ? '今日已处理，跳过' : j.message))
+    row.append(element('strong', j.name), element('span',j.uncertain ? '结果待核对，跳过' :
+      j.skipBatch ? '今日已处理，跳过' : j.message))
     return row
   }))
   return new Promise(resolve => {
@@ -163,7 +166,8 @@ function task(j, busy, day, checking, sending) {
         '\n' + (j.skip ? '当天自己发过就跳过。' : '即使当天聊过也会发送。') +
         '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启动',() => toggle(true)), busy || !j.checked || j.enabled),
     button('暂停','plain', () => toggle(false), !j.enabled),
-    button(j.today ? '今日已处理' : '发送一次','plain', () => sendOnce(j, day), busy || j.today),
+    button(j.uncertain ? '待核对' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
+      'plain', () => sendOnce(j, day), busy || j.today),
     button('编辑','plain', () => edit(j),busy),
     button('删除','remove', () => ask('删除这项计划？','将停止给「'+j.name+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
   const message = element('p',j.message,'message')
@@ -171,6 +175,8 @@ function task(j, busy, day, checking, sending) {
   box.append(title, message)
   const last = j.lastCheck
   if (checking === j.id) box.append(element('p',sending ? '正在检查并发送…' : '正在试运行…','result running'))
+  else if (j.uncertain) box.append(element('p','发送结果待核对，今天不会重发。','result failed'))
+  else if (j.retry) box.append(element('p','上次未进入发送阶段。补发会复查今天是否已发。','result failed'))
   else if (last) box.append(element('p',last.day.slice(5) + ' ' + last.time + ' · ' + last.detail,'result ' + last.result))
   box.append(actions)
   return box
@@ -190,6 +196,10 @@ function render(s) {
   $('date').textContent = date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'})
   $('clock').textContent = '北京时间  ' + s.time
   $('standby').hidden = !s.allowStandby
+  if (s.hasUpdates && $('update-row').hidden) {
+    $('update-row').hidden = false
+    showUpdate('status')
+  }
   if (s.hasStartup && $('startup-card').hidden) {
     $('startup-card').hidden = false
     updateStartup('status')
@@ -219,6 +229,20 @@ function render(s) {
   $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking,sending)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
+async function showUpdate(action) {
+  const button=$('check-update'), info=$('update-info')
+  if (button.disabled) return
+  button.disabled=true
+  info.textContent='正在检查新版…'
+  try {
+    const result=await call('updates',action)
+    $('release').hidden=result.status!=='available'
+    info.textContent=result.status==='available' ? '发现新版 v'+result.version :
+      result.status==='current' ? '已是最新版 · 每天自动检查' : '暂时无法检查，请稍后重试'
+  } catch { info.textContent='检查失败，不影响定时计划' }
+  finally { button.disabled=false }
+}
+$('check-update').onclick=()=>showUpdate('check')
 let startupBusy = false
 async function updateStartup(action) {
   if (startupBusy) return
@@ -327,6 +351,7 @@ document.addEventListener('visibilitychange', () => {
     syncClock()
     refresh()
     if (!$('startup-card').hidden) updateStartup('status')
+    if (!$('update-row').hidden) showUpdate('status')
   }
 })
 syncClock()

@@ -1,4 +1,4 @@
-import { NetworkUnavailable, Notice, requireThat } from './scheduler.js'
+import { LoginRequired, NetworkUnavailable, Notice, requireThat } from './scheduler.js'
 
 export const CHAT = 'https://www.douyin.com/chat'
 
@@ -206,11 +206,16 @@ export class Douyin {
         }
         throw error
       }
-      await page.locator('[data-e2e="conversation-item"]').first().waitFor({timeout: 15000})
+      const conversation = page.locator('[data-e2e="conversation-item"]').first()
+      const login = page.locator('[data-e2e="login-modal"]:visible, [data-e2e="login-button"]:visible')
+        .or(page.getByText(/^(扫码登录|登录后查看消息|登录后查看私信|登录抖音)$/).filter({visible:true})).first()
+      await conversation.or(login).first().waitFor({timeout: 15000})
         .catch(async () => {
           if (await page.evaluate(()=>!navigator.onLine).catch(()=>false)) throw new NetworkUnavailable()
+          if (await login.isVisible() || /\/login(?:[/?#]|$)/.test(page.url())) throw new LoginRequired()
           throw new Notice('未加载会话列表，请检查登录或网页版本。')
         })
+      if (await login.isVisible() && !await conversation.isVisible()) throw new LoginRequired()
       await selectChat(page, job.id)
       const probe = await waitForChat(page, args)
       if (probe.skip) return 'skip'

@@ -1,4 +1,5 @@
 # Run in a dedicated STA process. No live profile or messaging is used.
+param([switch]$InteractiveCheck)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -8,7 +9,7 @@ $child = $null
 $duplicate = $null
 $tray = $null
 function Wait-TrayState([scriptblock] $Condition) {
-  $until = [DateTime]::UtcNow.AddSeconds(12)
+  $until = [DateTime]::UtcNow.AddSeconds(35)
   do {
     [System.Windows.Forms.Application]::DoEvents()
     if (& $Condition) { return }
@@ -52,7 +53,13 @@ try {
   if ((Get-FileHash -LiteralPath $shortcut).Hash -ne $originalHash) { throw 'Foreign shortcut changed' }
   Write-Output 'Login startup tests passed. Standby target, path change, disable and conflict handling verified.'
   $type = $assembly.GetType('Tray',$true)
+  $cacheDir=New-Item -ItemType Directory -Path (Join-Path $profileDir 'Shihuo')
+  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.4.0'} | ConvertTo-Json |
+    Set-Content -LiteralPath (Join-Path $cacheDir.FullName 'updates.json')
   $tray = [Activator]::CreateInstance($type)
+  $nativeNotify=$tray.Notify
+  $script:notifications=[Collections.Generic.List[string]]::new()
+  $tray.Notify=[Action[string,System.Windows.Forms.ToolTipIcon]]{param($text,$level) $script:notifications.Add($text)}
   $child = $type.GetField('node','NonPublic,Instance').GetValue($tray)
   $icon = $type.GetField('icon','NonPublic,Instance').GetValue($tray)
   Wait-TrayState { $icon.Visible }
@@ -63,9 +70,47 @@ try {
   if (!$duplicate.WaitForExit(10000) -or $duplicate.ExitCode -ne 0) { throw 'Duplicate did not exit' }
   [System.Windows.Forms.Application]::DoEvents()
   if ($child.HasExited -or !$icon.Text.Contains('待机')) { throw 'Duplicate interrupted standby' }
+  $worker=$type.GetField('node','NonPublic,Instance')
+  $oldId=$child.Id
+  $child.Kill()
+  Wait-TrayState {
+    $replacement=$worker.GetValue($tray)
+    $replacement -and $replacement.Id -ne $oldId -and $icon.Text.Contains('待机')
+  }
+  $child=$worker.GetValue($tray)
+  if ($child.HasExited -or $child.MainWindowHandle -ne 0) { throw 'Worker failed to recover' }
+  $alerts=$type.GetField('alerts','NonPublic,Instance').GetValue($tray)
+  if (!$alerts.ContainsKey('recovered')) { throw 'Recovery notification missing' }
+  $receive=$type.GetMethod('Receive',[Reflection.BindingFlags]'NonPublic,Instance')
+  foreach($kind in 'login','failed','uncertain','update') {
+    $receive.Invoke($tray,[object[]]@("alert:$kind"))
+    if (!$alerts.ContainsKey($kind)) { throw "Missing notification $kind" }
+    $last=$alerts[$kind]
+    $receive.Invoke($tray,[object[]]@("alert:$kind"))
+    if($alerts[$kind] -ne $last){throw 'Repeated alert was not limited'}
+  }
+  Write-Output 'Recovered a killed worker. Notification dispatch and throttling passed.'
+  if ($script:notifications.Count -ne 5) {throw 'Unexpected notification count'}
+  if ($InteractiveCheck) {
+    $nativeNotify.Invoke('隔离测试通知，未向好友发送消息。',[System.Windows.Forms.ToolTipIcon]::Info)
+    $icon.ContextMenuStrip.Items[1].PerformClick()
+    Wait-TrayState { $icon.Text.Contains('管理页已打开') }
+    $edge=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$child.Id+" AND Name='msedge.exe'") |
+      Where-Object {$_.CommandLine.Contains($profileDir)})
+    if($edge.Count -ne 1){throw 'Expected one isolated Edge parent'}
+    $panel=Get-Process -Id $edge[0].ProcessId
+    Wait-TrayState { $panel.Refresh(); $panel.MainWindowTitle.Contains('拾火') }
+    if (!$panel.CloseMainWindow()) {throw 'Panel did not close'}
+    Wait-TrayState { $icon.Text.Contains('待机') -and $panel.HasExited }
+    if ($child.HasExited) {throw 'Closing Edge ended the worker'}
+    Write-Output 'Interactive tray passed. Native notification requested, panel opened and closed to standby.'
+  }
   $icon.ContextMenuStrip.Items[3].PerformClick()
   Wait-TrayState { $child.HasExited }
   if ($child.ExitCode -ne 0) { throw 'Tray exit failed' }
+  Wait-TrayState { !$icon.Visible }
+  $history=Get-Content -LiteralPath (Join-Path $cacheDir.FullName 'lifecycle.log') -Raw
+  if ($history -notmatch 'worker-exit' -or $history -notmatch 'exit-requested') { throw 'Missing exit reason' }
   Write-Output 'Tray smoke passed. No console window, duplicate closed, exit stopped the scheduler.'
 } finally {
   if ($duplicate -and !$duplicate.HasExited) { $duplicate.Kill(); $duplicate.WaitForExit() }

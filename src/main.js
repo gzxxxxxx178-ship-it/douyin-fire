@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { runDesktop } from './desktop.js'
+import { updates } from './updates.js'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Douyin } from './chat.js'
@@ -39,7 +40,7 @@ async function browser(dir, headless, configure) {
   }
 }
 
-export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup} = {}) {
+export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater} = {}) {
   mkdirSync(dir, {recursive:true})
   const store = storage(dir)
   const context = await browser(dir,headless,configure)
@@ -59,8 +60,19 @@ export async function start(dir, {headless = false, configure, schedule = true, 
         }
       })
     }
-    const service = new Scheduler(store, new Douyin(context), Date.now, changed)
-    const closed = new Promise(resolve => context.once('close', () => resolve(standby)))
+    const service = new Scheduler(store, new Douyin(context), Date.now, changed, alert)
+    // Finish persisting the last result before another scheduler reads the file.
+    const operations=new Set()
+    function track(promise) {
+      operations.add(promise)
+      return promise.finally(()=>operations.delete(promise))
+    }
+    const closed = new Promise(resolve => context.once('close',async () => {
+      service.closing=true
+      clearInterval(timer)
+      await Promise.allSettled([...operations])
+      resolve(standby)
+    }))
     let timer
     await panel.route('**/*', route => {
       const url = route.request().url()
@@ -71,7 +83,10 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     })
     await panel.exposeBinding('shihuo', async ({frame}, op, input) => {
       if (frame !== panel.mainFrame() || frame.url() !== home) return {error:'请求来源无效。'}
-      if (standby) return {error:'正在进入待机。'}
+      if (standby || service.closing) return {error:'正在进入待机。'}
+      if (op==='updates' && updater) {
+        return {value:await (input==='check' ? updater.check(true) : updater.status())}
+      }
       if (op === 'loginStartup') {
         if (!startup || !['status','enable','disable'].includes(input)) return {error:'自启动操作无效。'}
         if (settingStartup) return {error:'正在更新自启动设置。'}
@@ -88,10 +103,11 @@ export async function start(dir, {headless = false, configure, schedule = true, 
         return {}
       }
       try {
-        const value = await service.action(op,input)
+        const value = await track(service.action(op,input))
         if (op === 'status') {
           value.allowStandby = allowStandby
           value.hasStartup = !!startup
+          value.hasUpdates = !!updater
         }
         return {value}
       } catch (err) { return {error: err instanceof Notice ? err.message : '操作失败，请检查网络、登录或页面状态。'} }
@@ -99,13 +115,13 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     await panel.goto(home)
     await panel.bringToFront()
     if (schedule) timer = setInterval(() => {
-      service.tick().catch(() => { service.fault = true; changed() })
+      track(service.tick()).catch(() => { service.fault = true; changed() })
     }, 10000)
     panel.on('close', () => {
+      service.closing=true
       clearInterval(timer)
       context.close().catch(() => {})
     })
-    context.on('close', () => clearInterval(timer))
     return {context, panel, service, closed}
   } catch (error) {
     await context.close()
@@ -114,7 +130,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
 }
 
 // Standby never opens the panel. The browser only exists while due jobs run.
-export async function standbyLoop(dir, signal, {configure, now = Date.now, wait} = {}) {
+export async function standbyLoop(dir, signal, {configure, now = Date.now, wait, alert} = {}) {
   const {setTimeout:delay} = await import('node:timers/promises')
   const sleep = wait ?? (ms => delay(ms, undefined, {signal}).catch(err=>{
     if (err.name !== 'AbortError') throw err
@@ -124,7 +140,7 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait}
     context ??= await browser(dir,true,configure)
     return new Douyin(context).process(...args)
   }}
-  const service = new Scheduler(storage(dir),chat,now)
+  const service = new Scheduler(storage(dir),chat,now,undefined,alert)
   while (!signal.aborted) {
     try {
       while (!signal.aborted && await service.tick()) {
@@ -143,7 +159,10 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = join(process.env.LOCALAPPDATA || process.cwd(), 'Shihuo')
   try {
-    await runDesktop(dir, {start:(dir,opts)=>start(dir,{...opts,startup:loginStartup}),
+    const alert=kind=>console.log('alert:'+kind)
+    const updater=updates(dir,alert)
+    await runDesktop(dir, {start:(dir,opts)=>start(dir,{...opts,startup:loginStartup,alert,updater}),
+      updater,alert,
       standbyLoop,standby:process.argv.includes('--standby'),
       trayInput:process.argv.includes('--tray') ? process.stdin : undefined})
   } catch {

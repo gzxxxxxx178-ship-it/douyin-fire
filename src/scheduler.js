@@ -8,6 +8,12 @@ export function clock(now = Date.now()) {
 }
 
 export class Notice extends Error {}
+export class LoginRequired extends Notice {
+  constructor() { super('请打开抖音聊天重新登录，核对后再试。') }
+}
+function seenToday(job,day) {
+  return job.seenSent === day || (job.lastCheck?.day === day && job.lastCheck.result === 'skip')
+}
 export class NetworkUnavailable extends Notice {
   constructor() { super('暂时无法连接抖音聊天页。') }
 }
@@ -45,12 +51,14 @@ export function storage(dir) {
 }
 
 export class Scheduler {
-  constructor(store, chat, now = Date.now, changed = () => {}) {
+  constructor(store, chat, now = Date.now, changed = () => {}, alert = () => {}) {
     this.store = store
     this.data = store.load()
     this.chat = chat
     this.now = now
     this.changed = changed
+    this.alert = alert
+    this.closing = false
     this.revision = 0
     this.busy = false
     this.binding = null
@@ -65,6 +73,9 @@ export class Scheduler {
     return { day, time, busy: this.busy, fault: this.fault, logs, revision:this.revision,
       batch: this.batch && {...this.batch}, checking: this.checking,
       jobs: jobs.map(j => ({ ...j, today: days[j.id] === day,
+        skipBatch: days[j.id] === day || seenToday(j,day),
+        retry: days[j.id] !== day && j.retryDay === day && !seenToday(j,day),
+        uncertain: days[j.id] === day && j.pendingDay === day,
         next: days[j.id] === day || j.start >= tomorrow ? '明天' : '今天' })) }
   }
   persist(change) {
@@ -72,6 +83,7 @@ export class Scheduler {
     change(next)
     try { this.store.write(next) } catch {
       this.fault = true
+      this.alert('storage')
       this.changed()
       throw new Notice('本地写入失败，调度已停止。请检查磁盘并重启。')
     }
@@ -83,7 +95,10 @@ export class Scheduler {
     const { day, time } = clock(this.now())
     this.persist(s => {
       update?.(s)
-      if (reserve) s.days[job.id] = day
+      if (reserve) {
+        s.days[job.id] = day
+        if (kind === 'pending') s.jobs.find(j=>j.id===job.id).pendingDay = day
+      }
       if (s.logs[0]?.pendingFor === job.id && kind !== 'check') s.logs.shift()
       s.logs.unshift({day, time, name: job.name, detail, kind,
         ...(kind === 'pending' ? {pendingFor:job.id} : {})})
@@ -113,14 +128,14 @@ export class Scheduler {
     this.batch = batch
     try {
       for (const job of jobs) {
+        if (this.closing) break
         if (sending && (batch.stopped || day !== clock(this.now()).day)) {
           batch.stopped = true
           break
         }
         this.checking = job.id
         this.changed()
-        if (sending && (this.data.days[job.id] === day || job.seenSent === day ||
-          (job.lastCheck?.day === day && job.lastCheck.result === 'skip'))) {
+        if (sending && (this.data.days[job.id] === day || seenToday(job,day))) {
           this.log(job, '全部发送一次 · 今天已发过或已处理，跳过。', 'skip')
           batch.skip++
           batch.completed++
@@ -178,7 +193,8 @@ export class Scheduler {
         const job = validate({ ...input, id: target.id, name: target.name })
         this.persist(s => {
           s.jobs = s.jobs.filter(j => j.id !== job.id)
-          s.jobs.push({ ...job, enabled: false, start: '', checked: false })
+          s.jobs.push({ ...job, enabled: false, start: '', checked: false,
+            retryDay:existing?.retryDay, pendingDay:existing?.pendingDay, seenSent:existing?.seenSent })
           s.jobs.sort((a,b) => a.time.localeCompare(b.time))
         })
         this.binding = null
@@ -195,7 +211,9 @@ export class Scheduler {
         const { day } = clock(this.now())
         requireThat(input.confirmed === true && input.day === day, '请重新核对今天的发送内容并确认。')
         requireThat(this.data.days[existing.id] !== day, '这位好友今天已处理，已阻止重复发送。')
-        const once = validate({ ...existing, message: input.message, skip: input.skip })
+        const retry = existing.retryDay === day
+        requireThat(!retry || !seenToday(existing,day), '今天已发过，已阻止补发。')
+        const once = validate({ ...existing, message: input.message, skip: retry || input.skip })
         return await this.run(once, 'once')
       }
       if (op === 'remove') {
@@ -214,7 +232,7 @@ export class Scheduler {
     const manual = mode === 'once' || bulk
     const day = clock(this.now()).day
     let locked = false
-    const paused = () => !locked && ((bulk && this.batch.stopped) ||
+    const paused = () => !locked && (this.closing || (bulk && this.batch.stopped) ||
       (mode === 'scheduled' && !this.data.jobs.find(j => j.id === job.id)?.enabled))
     const reserve = () => {
       requireThat(!paused(), '计划已暂停。')
@@ -238,20 +256,30 @@ export class Scheduler {
         this.retryAfter = now - now % 60000 + 60000
         detail = '暂时无法连接抖音，未发送。当日稍后自动重试。'
         const last = this.data.logs[0]
-        if (last?.kind !== 'deferred' || last.day !== day) this.log(job,detail,'deferred')
+        if (last?.kind !== 'deferred' || last.day !== day) {
+          this.log(job,detail,'deferred')
+          this.alert('offline')
+        }
         return {kind:'deferred',detail}
       }
       kind = 'error'
       detail = (check ? '试运行失败。' : '') + (e instanceof Notice ? e.message : '无法确认网页状态，请检查登录和网络。')
       if (manual) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 未进入发送阶段。'
-      else if (!check) detail += ' 今日不再自动尝试。'
+      else if (!check) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 发送前失败，计划已暂停。排查后可手动补发。'
+      if (e instanceof LoginRequired) this.alert('login')
+      else if (!check) this.alert(locked ? 'uncertain' : 'failed')
     }
     if (paused()) return { kind:'paused', detail:'计划已暂停。' }
     if (manual) detail = (bulk ? '全部发送一次 · ' : '发送一次 · ') + detail
-    const markDay = mode === 'scheduled' && !locked && day === clock(this.now()).day
+    const markDay = mode === 'scheduled' && skipped && !locked && day === clock(this.now()).day
     this.log(job, detail, kind, markDay, s => {
-      if (!check && !skipped && (manual || kind !== 'error')) return
       const entry = s.jobs.find(j => j.id === job.id)
+      if (!check) {
+        if (kind === 'error' && !locked) entry.retryDay = day
+        else delete entry.retryDay
+        if (kind !== 'error') delete entry.pendingDay
+      }
+      if (!check && !skipped && (manual || kind !== 'error')) return
       if (skipped) entry.seenSent = day
       if (!check && kind !== 'error') return
       entry.checked = kind === 'check'
@@ -262,7 +290,7 @@ export class Scheduler {
     return {detail, kind, skipped}
   }
   async tick() {
-    if (this.busy || this.fault || this.now() < this.retryAfter) return
+    if (this.closing || this.busy || this.fault || this.now() < this.retryAfter) return
     const {day, time} = clock(this.now())
     const job = this.data.jobs.find(j => j.enabled && j.checked && j.start <= day &&
       j.time <= time && this.data.days[j.id] !== day)
