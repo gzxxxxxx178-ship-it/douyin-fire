@@ -63,6 +63,8 @@ export function planStorage(dir,validate,today) {
           plans(parsed.jobs)
           if (!parsed.days || typeof parsed.days!=='object' || Array.isArray(parsed.days) ||
             !Array.isArray(parsed.logs) || parsed.jobs.some(j=>typeof j.enabled!=='boolean' ||
+              (j.messageIndex!==undefined && (!Number.isInteger(j.messageIndex) || j.messageIndex<0 ||
+                j.messageIndex>(j.alternatives?.length??0))) ||
               typeof j.start!=='string' || (j.enabled && j.checked!==true)) ||
             Object.values(parsed.days).some(d=>typeof d!=='string' || !/^\d{4}-\d\d-\d\d$/.test(d))) {
             throw Error('记录不完整')

@@ -111,7 +111,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       try {
         const value = await track(service.action(op,input))
         if (op === 'status') {
-          value.summary=progress(service)
+          value.summary=progress(service,value.jobs)
           value.allowStandby = allowStandby
           value.hasStartup = !!startup
           value.hasUpdates = !!updater

@@ -32,7 +32,7 @@ function notify(message) {
 async function call(op, input) {
   const response = await window.shihuo(op, input)
   if (response.error) throw new Error(response.error)
-  return response.value
+  return op==='status' ? identify(response.value) : response.value
 }
 function handler(fn) {
   return async e => {
@@ -68,8 +68,8 @@ function button(title, css, fn, disabled) {
 function sendOnce(j, day) {
   const dialog = $('once')
   const input = $('once-message')
-  $('recipient').textContent = '发给「' + j.name + '」'
-  input.value = j.message
+  $('recipient').textContent = '发给「' + friendLabel(j) + '」'
+  input.value = j.nextMessage
   $('once-title').textContent = j.retry ? '补发一次' : '发送一次'
   $('once-skip').checked = j.retry || j.skip
   $('once-skip').disabled = j.retry
@@ -104,8 +104,8 @@ function countdown(jobs,missed=false) {
     : '将逐一检查所有已保存的单聊，包含暂停的计划。今天已发过、已处理或无法核对记录的不会发送。'
   $('recipients').replaceChildren(...jobs.map(j => {
     const row = element('div','','recipient')
-    row.append(element('strong', j.name), element('span',j.uncertain ? '结果待核对，跳过' :
-      j.skipBatch ? '今日已处理，跳过' : j.message))
+    row.append(element('strong', friendLabel(j)), element('span',j.uncertain ? '结果待核对，跳过' :
+      j.skipBatch ? '今日已处理，跳过' : j.nextMessage))
     return row
   }))
   return new Promise(resolve => {
@@ -134,7 +134,7 @@ $('send-all').onclick = handler(async () => {
   if (s.busy || s.fault || !s.jobs.length || $('countdown').open) return
   if (!await countdown(s.jobs)) return notify('本轮发送已取消。')
   notify('正在逐一核对今天的发送记录…')
-  notify(batchSummary(await call('sendAllOnce',{day:s.day,confirmed:true})))
+  notify(batchSummary(await call('sendAllOnce',{day:s.day,confirmed:true,revision:s.revision})))
 })
 $('send-missed').onclick=handler(async()=>{
   const s=await call('status')
@@ -177,7 +177,7 @@ function task(j, stateInfo, sending) {
   const busy=stateInfo.busy || stateInfo.fault
   const box = element('article','','job')
   const title = element('div','','row')
-  title.append(element('strong', j.name), element('time', j.time))
+  title.append(element('strong', friendLabel(j)), element('time', j.time))
   const actions = element('div','','actions')
   const state = j.enabled ? loginHold?'待登录':j.next+'执行' :
     j.suspended?'统一暂停':j.missedDay===day?'定时失败':j.checked?'已暂停':'待试运行'
@@ -189,7 +189,7 @@ function task(j, stateInfo, sending) {
       notify((await call('check',{id:j.id})).detail)
     }, busy),
     button('启动','primary', () =>
-      ask('开启每日自动发送？', '好友 · ' + j.name + '\n北京时间 · ' + j.time + '\n消息 · ' + j.message +
+      ask('开启每日自动发送？', '好友 · ' + friendLabel(j) + '\n北京时间 · ' + j.time + '\n消息 · ' + j.nextMessage + rotationLabel(j) +
         '\n' + (j.skip ? '当天自己发过就跳过。' : '即使当天聊过也会发送。') +
         '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启动',() => toggle(true)), busy || !j.checked || j.enabled),
     button(j.suspended?'保持暂停':!j.enabled && j.missedDay===day?'今天不补发':'暂停','plain',
@@ -197,8 +197,9 @@ function task(j, stateInfo, sending) {
     button(j.uncertain ? '待核对' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
       'plain', () => sendOnce(j, day), busy || j.today || loginHold),
     button('编辑','plain', () => edit(j,stateInfo),busy),
-    button('删除','remove', () => ask('删除这项计划？','将停止给「'+j.name+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
-  const message = element('p',j.message,'message')
+    button('删除','remove', () => ask('删除这项计划？','将停止给「'+friendLabel(j)+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
+  const message = element('p',j.nextMessage,'message')
+  if (j.alternatives) message.append(element('small',rotationLabel(j)))
   message.append(element('small',j.skip ? '当天已发则跳过' :
     j.enabled && j.verifyDay===day ? '今天查重，明起固定发送' : '每天固定发送'))
   box.append(title, message)
@@ -290,7 +291,9 @@ function render(s) {
     '共 ' + s.jobs.length + ' 位 · 可启动 ' + eligible + ' 位 · 待检查 ' + s.jobs.filter(j => !j.checked).length + ' 位'
   $('empty').hidden = !!s.jobs.length
   $('nolog').hidden = !!s.logs.length
-  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s,sending)))
+  latest=s
+  renderJobs()
+  renderToday(s)
   $('logs').replaceChildren(...s.logs.map(log))
 }
 async function showUpdate(action) {
@@ -346,7 +349,10 @@ $('startup').onclick = ()=>updateStartup($('startup').getAttribute('aria-checked
 function editHint() {
   if (!editPreview) return
   const time=$('time').value
-  const changed=$('message').value.trim()!==target.message || $('skip').checked!==target.skip
+  const lines=extraLines()
+  const changed=$('message').value.trim()!==target.message || $('skip').checked!==target.skip ||
+    JSON.stringify(lines)!==JSON.stringify(target.alternatives||[]) ||
+    (lines.length && $('rotation').value!==target.rotation)
   const due=time && time<=beijingTime
   editPreview.due=!!due
   let hint, label='保存计划'
@@ -369,9 +375,12 @@ function edit(job,s) {
   target = job
   editPreview = job ? {day:s.day,revision:s.revision,loginHold:s.loginHold} : null
   $('form').reset()
+  $('variants').open=!!job?.alternatives
+  $('more').value=job?.alternatives?.join('\n')||''
+  $('rotation').value=job?.rotation||'sequence'
   $('link').hidden = !!job
   $('heading').textContent = job ? '编辑计划' : '添加好友'
-  $('who').textContent = job ? job.name : '尚未选择好友'
+  $('who').textContent = job ? friendLabel(job) : '尚未选择好友'
   $('save').disabled = !job
   $('save').textContent = '保存计划'
   $('hint').textContent = '保存后计划将暂停，需要先试运行。'
@@ -403,6 +412,7 @@ $('bind').onclick = handler(async () => {
 $('form').onsubmit = handler(async () => {
   if (!target) throw new Error('请先读取单聊。')
   const result=await call('save', {id:target.id, message:$('message').value, time:$('time').value,
+    alternatives:extraLines(),rotation:$('rotation').value,
     skip:$('skip').checked, preview:editPreview})
   $('edit').close()
   notify({
@@ -415,6 +425,151 @@ $('form').onsubmit = handler(async () => {
     scheduled:'今天起按新时间执行，已发过会自动跳过。'
   }[result])
 })
+function extraLines() {
+  return $('more').value.split('\n').map(line=>line.trim()).filter(Boolean)
+}
+function rotationLabel(j) {
+  if (!j.alternatives) return ''
+  return ' · '+(j.rotation==='random'?'随机':'顺序')+' '+((j.messageIndex??0)+1)+' / '+(j.alternatives.length+1)
+}
+
+let latest
+function friendLabel(j) {
+  return j.displayName || j.name
+}
+function identify(s) {
+  const names=new Map()
+  for (const j of s.jobs) {
+    if (!names.has(j.name)) names.set(j.name,[])
+    names.get(j.name).push(j)
+  }
+  for (const group of names.values()) if (group.length>1) {
+    group.sort((a,b)=>a.id.localeCompare(b.id))
+    group.forEach((j,i)=>{j.displayName=j.name+' · 同名 '+(i+1)})
+  }
+  return s
+}
+function filtered(s) {
+  const q=$('search').value.trim().toLowerCase(), key=$('filter').value
+  return s.jobs.filter(j=>j.name.toLowerCase().includes(q) &&
+    (!key || (key==='enabled' ? j.enabled : key==='paused' ? !j.enabled :
+      key==='unchecked' ? !j.checked : key==='failed' ? j.outcome==='failed' || j.lastCheck?.result==='failed' : j.outcome===key)))
+}
+function renderJobs() {
+  const s=latest
+  if (!s) return
+  const rows=filtered(s)
+  $('tools').hidden=!s.jobs.length
+  $('retime').disabled=!rows.length || s.busy || s.fault
+  $('matches').hidden=!$('search').value && !$('filter').value
+  $('matches').textContent='匹配 '+rows.length+' / '+s.jobs.length+' 位 · 上方全局操作仍面向全部好友'
+  $('jobs').replaceChildren(...rows.map(j=>task(j,s,!!(s.batch?.running && s.batch.sending))))
+  if (!rows.length && s.jobs.length) $('jobs').append(element('p','没有符合条件的好友，请调整搜索或筛选。','empty'))
+}
+$('search').oninput=renderJobs
+$('filter').onchange=renderJobs
+
+$('retime').onclick=handler(async()=>{
+  const s=await call('status'), rows=filtered(s)
+  if (!rows.length || s.busy || s.fault) return
+  const dialog=$('times'), field=$('new-time'), all=$('select-all'), apply=$('apply-times')
+  field.value=''
+  all.checked=false
+  const options=rows.map(j=>{
+    const label=element('label',''), input=element('input',''), note=element('small','')
+    input.type='checkbox'
+    label.append(input,element('span',friendLabel(j)),element('time',j.time),note)
+    return {label,input,note,j}
+  })
+  $('choices').replaceChildren(...options.map(o=>o.label))
+  let preview
+  function update() {
+    const time=field.value, due=time<=s.time, ids=[]
+    let changed=0,catchup=0
+    for(const {j,input,note} of options) {
+      const active=j.enabled && j.checked && !j.skipBatch && j.time!==time
+      note.textContent=!time?'':time===j.time?'时间不变':!j.enabled?'保持暂停':
+        j.skipBatch?'今天不重发':s.loginHold?'等待登录验证':due?'保存后查重补发':'今天按新时间查重'
+      note.className=time && active && due && !s.loginHold?'due':''
+      if (!input.checked) continue
+      ids.push(j.id)
+      if (time && j.time!==time) changed++
+      if (time && active && due && !s.loginHold) catchup++
+    }
+    all.checked=ids.length===rows.length
+    all.indeterminate=!!ids.length && !all.checked
+    preview={ids,day:s.day,revision:s.revision,time,due,confirmed:true}
+    $('impact').textContent='已选 '+ids.length+' 位 · 修改 '+changed+' 项 · 到点查重 '+catchup+' 项'
+    apply.disabled=!changed
+    apply.textContent=catchup?'确认改时并补发':'确认修改'
+  }
+  $('choices').onchange=field.oninput=update
+  all.onchange=()=>{for(const o of options) o.input.checked=all.checked;update()}
+  $('cancel-times').onclick=()=>dialog.close()
+  apply.onclick=handler(async()=>{
+    if (!dialog.open || apply.disabled || !field.reportValidity()) return
+    dialog.close()
+    const count=await call('retimeMany',preview)
+    notify('已修改 '+count+' 项计划的时间。')
+  })
+  update()
+  dialog.showModal()
+})
+
+function switchView(issues) {
+  $('issues').hidden=!issues
+  $('timeline').hidden=issues
+  $('timeline-tab').setAttribute('aria-pressed',String(!issues))
+  $('issues-tab').setAttribute('aria-pressed',String(issues))
+}
+$('timeline-tab').onclick=()=>switchView(false)
+$('issues-tab').onclick=()=>switchView(true)
+function renderToday(s) {
+  const titles={waiting:'待执行',sent:'已发送',skip:'已跳过',uncertain:'待核对',legacy:'已处理',failed:'失败'}
+  const slots=[]
+  for(const j of s.jobs) {
+    if (!j.outcome) continue
+    const actual=['sent','skip','failed','uncertain'].includes(j.outcome) && j.lastRun?.day===s.day && j.lastRun.time
+    const row=element('div','','slot '+j.outcome)
+    const title=actual?'实际':'计划'
+    row.append(element('time',actual||j.time),element('span','','dot'),element('strong',friendLabel(j)),
+      element('small',title+' · '+titles[j.outcome]))
+    slots.push(row)
+  }
+  slots.sort((a,b)=>a.firstChild.textContent.localeCompare(b.firstChild.textContent))
+  $('timeline').replaceChildren(...slots)
+  if (!slots.length) $('timeline').append(element('p','今天暂无任务。启用计划后可在这里查看进度。'))
+  const items=[]
+  function issue(title,detail,label,run) {
+    const row=element('div','','issue')
+    row.append(element('b',title),element('p',detail))
+    if (label) row.append(button(label,'soft',run,s.busy || s.fault))
+    items.push(row)
+  }
+  const open=()=>call('open')
+  if (s.fault) issue('调度已停止','请检查本机磁盘及配置，排除故障后重启。')
+  if (s.loginHold) {
+    issue('需重新登录','请在抖音登录原账号，再验证并恢复计划。','打开聊天登录',open)
+    items.at(-1).append(button('验证并恢复','plain',()=>$('recover-login').click(),s.busy || s.fault))
+  }
+  if (s.retryAt) issue('等待联网','预计 '+s.retryAt+' 自动重试，恢复联网后可提前检查。')
+  if (s.backupIssue) issue('备份失败','请检查目录权限和磁盘空间，下次保存时将重试。')
+  if (s.restored) issue('计划已恢复','请核对文案并重新试运行，今天的保护仍然有效。')
+  for(const j of s.jobs) {
+    const check=async()=>notify((await call('check',{id:j.id})).detail)
+    if (j.outcome==='uncertain') issue(friendLabel(j)+' · 待核对','请核对聊天和草稿。今天不会重发。','打开聊天核对',open)
+    else if (j.outcome==='failed' && !j.loginRequired) {
+      const retry=j.retry && !s.loginHold
+      issue(friendLabel(j)+' · 执行失败',j.lastRun?.detail || '请检查登录、网络和草稿。',
+        retry?'核对并补发':'重新试运行',retry?()=>sendOnce(j,s.day):check)
+    } else if (j.lastCheck?.result==='failed') issue(friendLabel(j)+' · 试运行失败',j.lastCheck.detail,'重新试运行',check)
+  }
+  $('issue-count').textContent=items.length
+  $('issue-count').classList.toggle('alert',!!items.length)
+  $('issues').replaceChildren(...items)
+  if (!items.length) $('issues').append(element('p','暂无需要处理的异常。'))
+}
+
 let inFlight, dirty = false
 function refresh() {
   dirty = true

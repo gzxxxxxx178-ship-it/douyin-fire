@@ -2,13 +2,14 @@ import {clock} from './scheduler.js'
 
 // One outcome per saved plan. A trial, a batch duplicate or a truncated log
 // must never turn a previous send into another send or a new skip.
-export function progress(service) {
+export function progress(service, rows) {
   const now=service.now()
   const {day,time}=clock(now)
   const {jobs,days}=service.data
-  let enabled=0, sent=0, skip=0, failed=0, uncertain=0, waiting=0, legacy=0
+  let enabled=0
+  const counts={sent:0,skip:0,failed:0,uncertain:0,waiting:0,legacy:0}
   let login=!!service.data.loginHold, next='', tomorrow=''
-  for (const j of jobs) {
+  for (const [index,j] of jobs.entries()) {
     const active=j.enabled && j.checked
     const locked=days[j.id]===day
     const result=j.lastRun?.day===day ? j.lastRun.kind : null
@@ -19,16 +20,17 @@ export function progress(service) {
       if (due && (!next || j.time<next)) next=j.time
       if (!tomorrow || j.time<tomorrow) tomorrow=j.time
     }
-    if (service.sendingId===j.id) waiting++
-    else if (locked && j.pendingDay===day) uncertain++
-    else if (locked && result==='sent') sent++
-    else if (locked && result==='skip') skip++
-    else if (locked) legacy++
-    else if (result==='error' || j.retryDay===day) failed++
-    else if (result==='skip' && j.skip) skip++
-    else if (due) waiting++
-    else if (result==='skip') skip++
+    let outcome=''
+    if (service.sendingId===j.id) outcome='waiting'
+    else if (locked && j.pendingDay===day) outcome='uncertain'
+    else if (locked) outcome=result==='sent' || result==='skip' ? result : 'legacy'
+    else if (result==='error' || j.retryDay===day) outcome='failed'
+    else if (due) outcome='waiting'
+    else if (result==='skip') outcome='skip'
+    if (rows) rows[index].outcome=outcome
+    if (outcome) counts[outcome]++
   }
+  const {sent,skip,failed,uncertain,waiting,legacy}=counts
   const total=sent+skip+failed+uncertain+waiting+legacy
   const offline=!!next && next<=time && now<service.retryAfter
   const problem=service.fault ? '调度停止' : login ? '需登录' : offline ? '待联网' :

@@ -23,15 +23,49 @@ export class NetworkUnavailable extends Notice {
 }
 export const requireThat = (ok, reason) => { if (!ok) throw new Notice(reason) }
 
+const validTime = time => typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+
+function retime(entry,time,day) {
+  if (entry.time===time) return
+  entry.time=time
+  if (entry.enabled && entry.checked) {
+    if (entry.start>day) entry.start=day
+    entry.verifyDay=day
+    delete entry.resumedDay
+  }
+}
+
+function cleanMessage(message) {
+  requireThat(typeof message === 'string' && /[^\s\u200b-\u200d]/.test(message) && message.length <= 100 &&
+    !/[\x00-\x1f\u2028\u2029]/.test(message), '每条文案需为 1 到 100 个字符的单行消息。')
+  return message.trim()
+}
+function selectedMessage(job) {
+  return job.messageIndex ? job.alternatives[job.messageIndex-1] : job.message
+}
+function advance(job) {
+  const count=job.alternatives.length+1
+  const step=job.rotation==='random' ? 1+Math.floor(Math.random()*(count-1)) : 1
+  job.messageIndex=((job.messageIndex??0)+step)%count
+}
+
 export function validate(input) {
   const { name, id, time, message, skip } = input
   requireThat(typeof id === 'string' && /^0:1:\d+:\d+$/.test(id) &&
     typeof name === 'string' && name.trim() && name.length <= 120, '请重新读取好友单聊。')
-  requireThat(typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time), '请选择有效时间。')
-  requireThat(typeof message === 'string' && /[^\s\u200b-\u200d]/.test(message) && message.length <= 100 &&
-    !/[\x00-\x1f\u2028\u2029]/.test(message), '请输入 1 到 100 个字符的单行消息。')
+  requireThat(validTime(time), '请选择有效时间。')
   requireThat(typeof skip === 'boolean', '请确认跳过规则。')
-  return { id, name, time, message: message.trim(), skip }
+  const plan={id,name,time,message:cleanMessage(message),skip}
+  if (input.alternatives!==undefined) {
+    requireThat(Array.isArray(input.alternatives) && input.alternatives.length<=19,'每位好友最多设置 20 条文案。')
+    if (input.alternatives.length) {
+      requireThat(['sequence','random'].includes(input.rotation),'请选择轮换方式。')
+      plan.alternatives=input.alternatives.map(cleanMessage)
+      requireThat(new Set([plan.message,...plan.alternatives]).size===plan.alternatives.length+1,'请删除重复的文案。')
+      plan.rotation=input.rotation
+    }
+  }
+  return plan
 }
 
 export function storage(dir,now=Date.now) {
@@ -79,7 +113,7 @@ export class Scheduler {
       backupIssue:!!this.store.backupIssue,
       retryAt:this.retryAfter>this.now() ? new Date(this.retryAfter + 8 * 3600000).toISOString().slice(11,19) : '',
       batch: this.batch && {...this.batch}, checking: this.checking,
-      jobs: jobs.map(j => ({ ...j, today: days[j.id] === day,
+      jobs: jobs.map(j => ({ ...j, nextMessage:selectedMessage(j), today: days[j.id] === day,
         missed:missed(j,this.data,day,time),
         skipBatch: days[j.id] === day || seenToday(j,day),
         retry: days[j.id] !== day && j.retryDay === day && !seenToday(j,day),
@@ -239,8 +273,9 @@ export class Scheduler {
       }
       if (op === 'checkAll') return await this.runBatch(false)
       if (op === 'sendAllOnce') {
-        requireThat(input.day === clock(this.now()).day && input.confirmed === true,
-          '日期已变化或操作未确认，请重新发起。')
+        requireThat(input.day === clock(this.now()).day && input.confirmed === true &&
+          (input.revision===undefined || input.revision===this.revision),
+          '计划或日期已变化，或操作未确认，请重新发起。')
         return await this.runBatch(true, input.day)
       }
       if (op === 'startAll') return this.toggle(true)
@@ -251,6 +286,21 @@ export class Scheduler {
         return this.binding
       }
       const existing = this.data.jobs.find(j => j.id === input.id)
+      if (op==='retimeMany') {
+        const {day,time}=clock(this.now())
+        requireThat(input.confirmed===true && input.day===day && input.revision===this.revision &&
+          validTime(input.time) && input.due===(input.time<=time),'时间或计划已变化，请重新预览。')
+        requireThat(Array.isArray(input.ids) && input.ids.length,'请选择要修改的好友。')
+        const ids=new Set(input.ids)
+        const jobs=this.data.jobs.filter(j=>ids.has(j.id))
+        requireThat(jobs.length===input.ids.length,'好友名单已变化，请重新预览。')
+        const count=jobs.filter(j=>j.time!==input.time).length
+        if (count) this.persist(s=>{
+          for(const j of s.jobs) if(ids.has(j.id)) retime(j,input.time,day)
+          s.jobs.sort((a,b)=>a.time.localeCompare(b.time))
+        },{plansChanged:true})
+        return count
+      }
       if (op === 'save') {
         const target = existing || this.binding
         requireThat(target && target.id === input.id, '请先读取当前单聊。')
@@ -258,7 +308,9 @@ export class Scheduler {
         const {day,time} = clock(this.now())
         if (input.preview) requireThat(existing && input.preview.day===day && input.preview.revision===this.revision,
           '计划或日期已变化，请重新打开编辑。')
-        const sameContent = existing && existing.message===job.message && existing.skip===job.skip
+        const sameMessages = existing && existing.message===job.message && existing.rotation===job.rotation &&
+          JSON.stringify(existing.alternatives)===JSON.stringify(job.alternatives)
+        const sameContent = sameMessages && existing.skip===job.skip
         const retimed = sameContent && existing.time!==job.time
         const active = retimed && existing.enabled && existing.checked
         if (active && input.preview && job.time<=time) requireThat(input.preview.due===true,
@@ -272,17 +324,13 @@ export class Scheduler {
           if (retimed) {
             // Preserve the original trial and all daily guards. Only a real
             // edit of an active plan can move tomorrow's start back to today.
-            const entry = s.jobs[index]
-            entry.time = job.time
-            if (active) {
-              if (entry.start>day) entry.start=day
-              entry.verifyDay=day
-              delete entry.resumedDay
-            }
+            retime(s.jobs[index],job.time,day)
           } else {
             const plan = { ...job, enabled: false, start: '', checked: false,
               retryDay:existing?.retryDay, pendingDay:existing?.pendingDay, seenSent:existing?.seenSent,
               lastRun:existing?.lastRun, loginRequired:existing?.loginRequired }
+            if(job.alternatives) plan.messageIndex=sameMessages ? existing.messageIndex??0 :
+              job.rotation==='random' ? Math.floor(Math.random()*(job.alternatives.length+1)) : 0
             if (existing) s.jobs[index]=plan
             else s.jobs.push(plan)
           }
@@ -308,7 +356,7 @@ export class Scheduler {
         requireThat(this.data.days[existing.id] !== day, '这位好友今天已处理，已阻止重复发送。')
         const retry = existing.retryDay === day
         requireThat(!retry || !seenToday(existing,day), '今天已发过，已阻止补发。')
-        const once = validate({ ...existing, message: input.message, skip: retry || input.skip })
+        const once = validate({ ...existing, alternatives:undefined, message: input.message, skip: retry || input.skip })
         return await this.run(once, 'once')
       }
       if (op === 'remove') {
@@ -340,7 +388,8 @@ export class Scheduler {
     }
     let detail, kind, skipped = false, loginRequired = false
     try {
-      const result = await this.chat.process(job, day, check, reserve)
+      const target=job.alternatives ? {...job,message:selectedMessage(job)} : job
+      const result = await this.chat.process(target, day, check, reserve)
       this.resetNetwork()
       skipped = result === 'skip'
       kind = check ? 'check' : result === 'skip' ? 'skip' : 'sent'
@@ -382,7 +431,9 @@ export class Scheduler {
       if (loginRequired) { entry.loginRequired = true; s.loginHold=true }
       else if (!s.loginHold && kind !== 'error') delete entry.loginRequired
       if (!check) {
-        entry.lastRun = {day,kind}
+        entry.lastRun = {day,kind,time:clock(this.now()).time}
+        if (kind==='error') entry.lastRun.detail=detail
+        if (entry.alternatives?.length && kind==='sent' && locked && mode!=='once') advance(entry)
         if (kind === 'error' && !locked) entry.retryDay = day
         else delete entry.retryDay
         if (kind !== 'error') delete entry.pendingDay
@@ -426,7 +477,7 @@ export class Scheduler {
         const detail='今天已经确认发过消息，自动跳过。'
         this.log(job,detail,'skip',true,s=>{
           const entry=s.jobs.find(j=>j.id===job.id)
-          entry.lastRun={day,kind:'skip'}
+          entry.lastRun={day,time,kind:'skip'}
           delete entry.retryDay
           delete entry.missedDay
         })

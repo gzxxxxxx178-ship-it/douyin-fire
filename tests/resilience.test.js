@@ -432,3 +432,91 @@ test('连续调度在两项之间响应暂停、退出和跨日',async t=>{
     assert.equal(calls,1,reason)
   }
 })
+
+test('批量改时只写一次，拒绝过期、重复和未知编号，保护暂停、当日锁与未选项',async t=>{
+  const third={...job,id:'0:1:11:33',pendingDay:day}
+  const fourth={...job,id:'0:1:11:44',time:'21:00'}
+  const f=fixture(t,[job,{...second,enabled:false,suspended:true},third,fourth],{[third.id]:day})
+  const {app}=f
+  const input={...confirmed,revision:0,ids:[job.id,second.id,third.id],time:'09:15',due:true}
+  for(const patch of [{confirmed:false},{revision:1},{day:'2000-03-31'},{time:'25:00'},{due:false},
+    {ids:[]},{ids:[job.id,job.id]},{ids:[job.id,'missing']}]) {
+    await assert.rejects(app.action('retimeMany',{...input,...patch}))
+  }
+  f.time+=3600000
+  await assert.rejects(app.action('retimeMany',{...input,time:'12:00',due:false}))
+  assert.equal(app.revision,0)
+  assert.equal(await app.action('retimeMany',input),3)
+  assert.equal(app.revision,1)
+  await assert.rejects(app.action('retimeMany',input))
+  const state=f.boot().status()
+  assert.deepEqual(state.jobs.map(j=>j.time),['09:15','09:15','09:15','21:00'])
+  assert.ok(state.jobs[1].suspended && !state.jobs[1].enabled && state.jobs[2].uncertain)
+  const calls=[]
+  f.chat.process=async j=>{calls.push([j.id,j.skip]);return 'skip'}
+  await app.drain()
+  assert.deepEqual(calls,[[job.id,true]])
+})
+
+test('顺序轮换与预览一致，试运行、跳过、单发、结果未知不推进，改时与重启保留',async t=>{
+  const plan={...job,alternatives:['第二条','第三条'],rotation:'sequence'}
+  const f=fixture(t,[plan])
+  const next=()=>f.boot().status().jobs[0].nextMessage
+  const sent=[]
+  f.chat.process=async(j,d,check,reserve)=>{
+    if(check) return 'ready'
+    reserve()
+    sent.push(j.message)
+    return 'sent'
+  }
+  await f.app.action('check',job)
+  assert.equal(next(),job.message)
+  await f.app.tick()
+  assert.equal(next(),'第二条')
+  assert.equal(f.app.data.jobs[0].lastRun.time,'11:30')
+  await f.app.action('save',{...plan,time:'10:30'})
+  assert.equal(next(),'第二条')
+  const tomorrow=()=>{f.time+=86400000;return {...confirmed,day:clock(f.time).day}}
+  await f.boot().action('once',{...tomorrow(),...job,message:'临时'})
+  assert.equal(next(),'第二条')
+  const batch=tomorrow()
+  await f.boot().action('sendAllOnce',batch)
+  assert.equal(next(),'第三条')
+  assert.deepEqual(sent,[job.message,'临时','第二条'])
+  tomorrow()
+  f.chat.process=async()=> 'skip'
+  await f.boot().tick()
+  assert.equal(next(),'第三条')
+  tomorrow()
+  f.chat.process=async(j,d,c,reserve)=>{reserve();return 'sent'}
+  await f.boot().tick()
+  assert.equal(next(),job.message)
+  tomorrow()
+  f.chat.process=async(j,d,c,reserve)=>{reserve();throw Error('mock')}
+  await f.boot().tick()
+  assert.ok(f.boot().status().jobs[0].uncertain)
+  assert.equal(next(),job.message)
+})
+
+test('随机轮换不连续重复，保存校验重复和长度，备份只恢复文案和模式',async t=>{
+  const f=fixture(t)
+  const plan={...job,alternatives:['乙','丙'],rotation:'random'}
+  for(const patch of [{rotation:'bad'},{alternatives:[job.message]},{alternatives:[' ']},
+    {alternatives:['a'.repeat(101)]},{alternatives:Array(20).fill('x')}]) {
+    await assert.rejects(f.app.action('save',{...plan,...patch}))
+  }
+  assert.equal(await f.app.action('save',plan),'check')
+  assert.ok(!f.app.data.jobs[0].checked && !f.app.data.jobs[0].enabled)
+  f.chat.process=async(j,d,c,reserve)=>{reserve();return 'sent'}
+  for(let i=0;i<8;i++) {
+    const app=f.boot(), before=app.status().jobs[0].nextMessage
+    await app.action('sendAllOnce',{...confirmed,day:clock(f.time).day})
+    assert.notEqual(f.boot().status().jobs[0].nextMessage,before)
+    f.time+=86400000
+  }
+  unlinkSync(join(f.dir,'state.json'))
+  const restored=f.boot().status().jobs[0]
+  assert.deepEqual(restored.alternatives,plan.alternatives)
+  assert.equal(restored.rotation,'random')
+  assert.ok(restored.uncertain && !restored.enabled && !restored.checked)
+})

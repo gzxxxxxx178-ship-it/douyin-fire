@@ -11,7 +11,7 @@
 <body>
 <header><nav>
   <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#ff653e" d="M12 0c9 4 13 11 13 16 2-1 3-4 3-5 10 18-5 25-12 25C4 36-4 23 5 13c0 4 2 5 2 5C7 11 16 8 12 0Z"/><path fill="#ffdb91" d="M16 34c-10-2-5-10-1-15 0 3 1 4 4 5 3 4 3 8-3 10"/></svg>拾火</div>
-  <span class="sub">抖音续火助手 · 0.6.2</span>
+  <span class="sub">抖音续火助手 · 0.7.0</span>
   <span class="spacer"></span>
   <span class="clock" id="clock"></span>
   <button id="standby" class="soft" hidden><i data-icon="moon"></i>省内存待机</button>
@@ -57,6 +57,16 @@
         <p id="progress" role="status"></p>
         <small>全部发送一次会检查所有好友，包含暂停的计划，今天已发过的自动跳过。</small>
       </div>
+      <div id="tools" hidden>
+        <input id="search" type="search" aria-label="搜索好友" placeholder="搜索好友昵称" autocomplete="off">
+        <select id="filter" aria-label="筛选计划">
+          <option value="">全部状态</option><option value="enabled">已启用</option><option value="paused">已暂停</option>
+          <option value="unchecked">待试运行</option><option value="waiting">待执行</option><option value="sent">已发送</option>
+          <option value="skip">已跳过</option><option value="failed">失败</option><option value="uncertain">待核对</option>
+        </select>
+        <button class="plain" id="retime">批量改时间</button>
+        <small id="matches" hidden></small>
+      </div>
       <div id="jobs"></div>
       <div class="empty" id="empty">
         <div class="emptyicon"><i data-icon="chat"></i></div>
@@ -66,6 +76,14 @@
       </div>
     </section>
     <aside>
+      <section class="card" id="today-card">
+        <div class="views">
+          <button id="timeline-tab" aria-pressed="true"><i data-icon="history"></i>今日时间轴</button>
+          <button id="issues-tab" aria-pressed="false">异常处理 <span id="issue-count">0</span></button>
+        </div>
+        <div id="timeline"></div>
+        <div id="issues" hidden></div>
+      </section>
       <section id="startup-card" class="card" hidden>
         <div class="row">
           <h2 id="startup-label"><i data-icon="power"></i>开机自启动</h2>
@@ -100,10 +118,28 @@
     <input id="time" type="time" required value="21:30">
     <label for="message">消息内容</label>
     <input id="message" maxlength="100" required placeholder="写一句问候…" value="今天过得怎么样？">
+    <details id="variants">
+      <summary>多文案轮换（可选）</summary>
+      <label for="more">其他文案 <small>每行一条，最多 19 条</small></label>
+      <textarea id="more" rows="3" placeholder="接着上面的第一条，输入其他问候"></textarea>
+      <label for="rotation">轮换方式</label>
+      <select id="rotation"><option value="sequence">按顺序循环</option><option value="random">随机选择，不连续重复</option></select>
+      <p>定时或批量发送得到网页确认后才换下一条。单独发送一次不影响轮换。</p>
+    </details>
     <label class="check"><input type="checkbox" id="skip" checked>今天自己发过消息就跳过</label>
     <p id="hint" aria-live="polite">保存后默认为暂停状态，需要先试运行。</p>
     <div class="actions end"><button class="plain" type="button" id="cancel">取消</button><button class="primary" type="submit" id="save" disabled>保存计划</button></div>
   </form>
+</dialog>
+<dialog id="times" aria-labelledby="times-title">
+  <h2 id="times-title">批量修改时间</h2>
+  <p>仅列出当前筛选结果。保留开关、试运行和当日记录，已到点的启用计划会先查重再补发。</p>
+  <label for="new-time">统一发送时间 <small>北京时间</small></label>
+  <input id="new-time" type="time" required>
+  <label class="check"><input type="checkbox" id="select-all">全选当前列表</label>
+  <div id="choices"></div>
+  <p id="impact" aria-live="polite"></p>
+  <div class="actions end"><button class="plain" id="cancel-times">取消</button><button class="primary" id="apply-times" disabled>确认修改</button></div>
 </dialog>
 <dialog id="once" aria-labelledby="once-title">
   <h2 id="once-title">发送一次</h2>

@@ -217,3 +217,97 @@ test('管理页同一轮定时检查连续处理两个到期计划',{timeout:350
     assert.ok(calls[1].at-calls[0].at<5000)
   } finally { await app.context.close() }
 })
+
+test('搜索筛选、批量改时预览与取消、多文案编辑和异常处理时间轴',{timeout:40000},async t=>{
+  const pending={...job,name:'丙',id:'0:1:11:33',pendingDay:day}
+  const paused={...other,enabled:false,retryDay:day,lastRun:{day,time:'08:33',kind:'error',detail:'模拟草稿'}}
+  const dir=fixture(t,{jobs:[job,paused,pending],days:{[pending.id]:day}})
+  const app=await start(dir,{headless:true,schedule:false,configure:ctx=>ctx.route('**/*',r=>r.abort())})
+  const p=app.panel
+  try {
+    app.service.now=()=>time
+    p.setDefaultTimeout(6000)
+    await p.reload()
+    const el=id=>p.locator('#'+id)
+    await el('timeline').locator('.slot').first().waitFor()
+    assert.equal(await el('timeline').locator('.slot').count(),3)
+    assert.match(await el('timeline').locator('.slot').first().textContent(),/08:33乙实际/)
+    await el('issues-tab').click()
+    assert.equal(await el('issues').locator('.issue').count(),2)
+    assert.match(await el('issues').textContent(),/模拟草稿/)
+    assert.equal(await el('issues').getByText('核对并补发').count(),1)
+    await el('issues').getByText('核对并补发').click()
+    assert.ok(await el('once-skip').isDisabled())
+    await el('once-cancel').click()
+    await el('search').fill('乙')
+    await el('filter').selectOption('enabled')
+    assert.equal(await p.locator('.job').count(),0)
+    await el('filter').selectOption('failed')
+    assert.equal(await p.locator('.job').count(),1)
+    await el('search').fill('')
+    await el('filter').selectOption('enabled')
+    await el('retime').click()
+    assert.equal(await p.locator('#choices label').count(),2)
+    await el('select-all').check()
+    await el('new-time').fill('08:00')
+    assert.match(await el('impact').textContent(),/到点查重 1 项/)
+    for(const width of [320,375,850,1176]) {
+      await p.setViewportSize({width,height:850})
+      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      assert.ok(await el('times').evaluate(e=>e.scrollWidth<=e.clientWidth))
+    }
+    await el('cancel-times').click()
+    assert.equal(app.service.revision,0)
+    await el('retime').click()
+    await el('select-all').check()
+    await el('new-time').fill('18:00')
+    await el('apply-times').click()
+    await p.locator('.job time').filter({hasText:'18:00'}).first().waitFor()
+    assert.deepEqual(app.service.data.jobs.map(j=>j.time),['10:00','18:00','18:00'])
+    await p.locator('.job').first().getByText('编辑').click()
+    await p.locator('#variants summary').click()
+    await el('more').fill('文案二\n文案三')
+    await el('rotation').selectOption('random')
+    await el('save').click()
+    await el('edit').waitFor({state:'hidden'})
+    const saved=app.service.data.jobs.find(j=>j.id===job.id)
+    assert.deepEqual(saved.alternatives,['文案二','文案三'])
+    assert.equal(saved.rotation,'random')
+    assert.ok(!saved.checked && !saved.enabled)
+    await el('filter').selectOption('')
+    await p.locator('.job .message').filter({hasText:'随机'}).waitFor()
+    app.service.now=()=>time+86400000
+    await p.reload()
+    await el('timeline').locator('.slot').first().waitFor()
+    assert.equal(await el('issue-count').textContent(),'0')
+    assert.equal(await el('timeline').locator('.slot').count(),1)
+  } finally {await app.context.close()}
+})
+
+test('同名好友按编号区分，轮换预览与遗漏补发一致，登录冻结时禁止补发',{timeout:30000},async t=>{
+  const plan={...job,rotation:'sequence',alternatives:['第二句'],messageIndex:1}
+  const dir=fixture(t,{jobs:[plan,{...other,name:job.name,enabled:false}],loginHold:true})
+  const app=await start(dir,{headless:true,schedule:false,configure:ctx=>ctx.route('**/*',r=>r.abort())})
+  const p=app.panel
+  try {
+    app.service.now=()=>time
+    app.service.chat.verifyLogin=async ids=>assert.deepEqual(ids,[job.id])
+    const calls=[]
+    app.service.chat.process=async(j,d,c,reserve)=>{reserve();calls.push(j.message);return 'sent'}
+    p.setDefaultTimeout(8000)
+    await p.reload()
+    await p.locator('#issues-tab').click()
+    assert.ok(await p.locator('#send-missed').isDisabled())
+    await p.locator('#issues').getByRole('button',{name:'验证并恢复',exact:true}).click()
+    await p.locator('#yes').click()
+    await p.locator('#send-missed:enabled').waitFor()
+    await p.locator('#retime').click()
+    assert.deepEqual(await p.locator('#choices span').allTextContents(),['甲 · 同名 1','甲 · 同名 2'])
+    await p.locator('#cancel-times').click()
+    await p.locator('#send-missed').click()
+    assert.equal(await p.locator('#recipients span').textContent(),'第二句')
+    await p.locator('#done').filter({hasText:'1'}).waitFor()
+    assert.deepEqual(calls,['第二句'])
+    assert.equal(app.service.status().jobs[0].nextMessage,job.message)
+  } finally {await app.context.close()}
+})

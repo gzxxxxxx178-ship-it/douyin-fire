@@ -20,6 +20,10 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 正式使用时打开 `Shihuo.exe` 或 `Shihuo-Standby.exe`。开发调试仍可用 `npm start` 或 `node src/main.js --standby`，这两个命令会保留终端。以上入口都会读取本机计划，可能触发当天到期的真实任务。不要用正式入口做回归。
 
+## 验证计划管理
+
+运行 `node --test tests/resilience.test.js tests/recovery-ui.test.js`。固定时钟下检查顺序循环、随机不连选、补发预览、重启和备份恢复。批量改时检查同名、筛选、取消、重复编号、失效预览和单次提交。无头管理页还检查异常处理入口、时间轴排序、跨日和窄屏。使用 `node scripts/demo.js` 刷新匿名示例。
+
 ## 验证连续调度和发送前保护
 
 在临时目录运行测试用例的命令为 `node --test tests/ui.test.js tests/resilience.test.js tests/recovery-ui.test.js`。聊天样本覆盖秒级时间、零值、未来时间和输入后新增图片。模拟 200 项同时间计划，核对执行顺序、每项两次主配置写入、快照轮换和重启去重。使用固定时钟模拟接近整分钟时断网和非整分钟重试，验证暂停、退出和跨日。压力测试使用模拟处理器，耗时不能用于预测真实聊天速度。

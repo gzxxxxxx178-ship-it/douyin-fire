@@ -116,7 +116,7 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
     await click('编辑')
     await p.locator('#message').fill('你好')
     await click('保存计划')
-    await p.getByText('待试运行').waitFor()
+    await p.locator('#jobs .state').filter({hasText:'待试运行'}).waitFor()
     await click('删除')
     await p.locator('#yes').click()
     await p.locator('#empty').waitFor()

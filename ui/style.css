@@ -86,3 +86,35 @@ aside>.card:last-child{flex:1}
   .job .actions button{padding:0 3px}
   .job .actions button:nth-child(5){margin-left:0}
 }
+
+select,textarea{font:inherit;color:inherit;background:white;border:1px solid #ded9d5;border-radius:10px;padding:9px;min-width:0}
+#tools{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:16px 24px;border-bottom:1px solid var(--line);font-size:14px}
+#tools input{flex:1;min-width:120px}#matches{width:100%}
+#variants{margin-top:14px;font-size:14px}summary{cursor:pointer;color:#ad411e;font-weight:600}
+#variants textarea,#variants select{width:100%}textarea{resize:vertical;line-height:1.6}
+#times{width:min(92vw,515px)}#choices{max-height:36vh;overflow:auto}
+#choices label{margin:0;padding:11px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:auto 1fr auto;overflow-wrap:anywhere}
+#choices small{grid-column:2/-1;margin-top:3px}#impact,.due{color:#b03c13}
+#today-card{min-height:0;padding:14px 18px 8px}
+.views{display:flex;background:#f7f5f2;border-radius:12px;padding:4px;gap:3px}
+.views button{flex:1;color:#716965;padding:0 4px;height:35px;font-size:14px}
+.views button[aria-pressed=true]{background:#fff;color:#b63c17;box-shadow:0 1px 5px #5a382114}
+#issue-count{border-radius:16px;padding:1px 6px;background:#ede9e4;font-size:12px}
+#issue-count.alert{color:#ac2f14;background:#ffe3d5}
+#timeline,#issues{max-height:355px;overflow:auto;padding:9px 0}
+.slot{display:grid;grid-template-columns:47px 10px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;padding:11px 2px;overflow-wrap:anywhere}
+.slot time{font-variant-numeric:tabular-nums;color:#6b625e;font-weight:600}
+.slot .dot{margin:0;position:relative}
+.slot:not(:last-child) .dot:after{content:"";position:absolute;width:1px;height:30px;top:12px;left:3px;background:#ece7df}
+.slot.waiting .dot{background:#ec812e;box-shadow:0 0 0 4px #fff1e4}
+.slot.failed .dot,.slot.uncertain .dot{background:#cf4321;box-shadow:0 0 0 4px #ffe9dd}
+.slot.sent small{color:#167952}.slot.skip .dot{background:#8c97a7}
+.slot.failed small,.slot.uncertain small,.issue b{color:#b03919}
+.issue{padding:12px 2px;font-size:14px;overflow-wrap:anywhere}.issue+.issue{border-top:1px solid var(--line)}
+.issue button{margin-top:8px;height:31px;font-size:13px}.issue p{margin-top:3px}
+#today-card p{font-size:13px}
+@media(max-width:850px){#today-card{grid-row:2}}
+@media(max-width:550px){#tools{padding:12px 14px}#tools input{flex-basis:100%}#tools select{flex:1}#today-card{padding:12px}.views button{font-size:13px}.slot{gap:6px}dialog{padding:18px}}
+
+.issue button{display:inline-flex;margin-right:6px}
+#choices label span,.slot strong{min-width:0;overflow-wrap:anywhere}
