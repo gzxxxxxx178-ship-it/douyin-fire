@@ -22,6 +22,7 @@
     el.dataset.e2e = 'msg-item-content'
     el.textContent = body
     el.__reactFiber$test = {memoizedProps:{message:{conversationId:current,createdAt:Date.now()-age,serverId:key}}}
+    if (mode === 'delayed') el.__reactProps$test = {message:{}}
     wrap.append(el)
     document.querySelector('section').append(wrap)
   }
@@ -37,7 +38,23 @@
       if(mode==='draft') editor.innerText='不许覆盖'
     }
   })
-  rows[1].click()
+  if (mode === 'delayed' || mode === 'rerender' || mode === 'blocked') {
+    rows[1].className = ''
+    const open = rows[1].onclick
+    rows[1].onclick = null
+    let attempts = 0
+    rows[1].querySelector('span').onpointerdown = () => {
+      if (mode === 'blocked') return
+      if (mode === 'rerender' && !attempts++) {
+        rows[0].before(rows[1])
+        return
+      }
+      if (mode === 'delayed') {
+        setTimeout(() => { rows[1].className = 'conversationConversationItemcurConversation' }, 1550)
+        setTimeout(open, 2250)
+      } else open()
+    }
+  } else rows[1].click()
   editor.oninput = () => {
     console.log('input:' + editor.innerText)
     if(mode==='switch') rows[0].click()

@@ -31,6 +31,7 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
   await p.setViewportSize({width:1180,height:820})
   const click = name => p.getByRole('button',{name,exact:true}).click()
   await t.test('读取同名好友中的指定单聊并保存，试运行不输入', async () => {
+    assert.match(await p.locator('.sub').innerText(), /0\.1\.1/)
     await click('添加好友')
     const [chat] = await Promise.all([context.waitForEvent('page'), p.locator('#login').click()])
     await chat.locator('[data-e2e="conversation-item"]').first().waitFor()
@@ -52,7 +53,20 @@ test('Edge 管理页与模拟单聊', {timeout:90000}, async t => {
   })
   if (!service.status().jobs[0]?.enabled) return
   const job = service.status().jobs[0]
+  await t.test('初始未选中，标题接收指针事件，选中和消息分批加载',async () => {
+    mode='delayed'
+    assert.equal(await service.chat.process(job,clock(now).day,true),'ready')
+    assert.deepEqual(actions,[])
+  })
+  await t.test('列表重排后按编号重新定位，选不中时明确报错且不输入',async () => {
+    mode='rerender'
+    assert.equal(await service.chat.process(job,clock(now).day,true),'ready')
+    mode='blocked'
+    await assert.rejects(service.chat.process(job,clock(now).day,true),/未能选中目标单聊/)
+    assert.deepEqual(actions,[])
+  })
   await t.test('到点只发给选中会话，核对回显，第二次跳过调度', async () => {
+    mode='normal'
     service.now = () => midnight + 22*3600000
     const receipt = await service.tick()
     assert.equal(receipt.kind,'sent',receipt.detail)

@@ -3,18 +3,21 @@ import { Notice, requireThat } from './scheduler.js'
 export const CHAT = 'https://www.douyin.com/chat'
 
 // Runs inside the chat tab. Only identity, eligibility and result flags leave the page.
-function inspect({ op, id, message, skip, day, before }) {
+function inspect({ op, id, message, skip, day, before, clickRow }) {
   if (location.origin !== 'https://www.douyin.com' || !/^\/chat\/?$/.test(location.pathname)) {
     return { error: '当前页面不是抖音聊天页。' }
   }
   const all = selector => Array.from(document.querySelectorAll(selector)).filter(el => el.getClientRects().length)
   const prop = (el, field) => {
     const keys = Object.keys(el)
+    const usable = value => field === 'conversation' ? value?.id || value?.conversationId :
+      value?.conversationId && value.createdAt != null
     const direct = el[keys.find(key => key.startsWith('__reactProps$'))]?.[field]
-    if (direct) return direct
+    if (usable(direct)) return direct
     let node = el[keys.find(key => key.startsWith('__reactFiber$'))]
     for (let depth = 0; node && depth < 30; depth++, node = node.return) {
-      if (node.memoizedProps?.[field]) return node.memoizedProps[field]
+      const value = node.memoizedProps?.[field]
+      if (usable(value)) return value
     }
   }
   if (all('[data-e2e="login-container"]').length) return { error: '登录已失效，请重新登录。' }
@@ -27,7 +30,9 @@ function inspect({ op, id, message, skip, day, before }) {
       selected: el.matches(active) || !!el.querySelector(active)
     }
   })
-  if (op === 'select') {
+  const selected = rows.filter(r => r.selected)
+  const row = selected[0]
+  if (op === 'locate') {
     const target = rows.filter(r => r.id === id)
     if (!target.length) {
       const list = document.querySelector('.conversationConversationListwrapper')
@@ -38,19 +43,25 @@ function inspect({ op, id, message, skip, day, before }) {
       return { error: '最近会话中没有这位好友，请在抖音重新打开该单聊。' }
     }
     if (target.length !== 1) return { error: '同一会话出现多次，请刷新重试。' }
-    target[0].el.click()
-    return { selected: true }
+    if (selected.length === 1 && row.id === id) return { selected: true }
+    const item = target[0].el
+    const title = item.querySelector('.conversationConversationItemtitle')
+    return !clickRow && title?.getClientRects().length ? title : item
   }
-  const selected = rows.filter(r => r.selected)
-  const row = selected[0]
-  if (selected.length !== 1 || !row.name || !/^0:1:\d+:\d+$/.test(row.id)) {
-    return { error: '请先在聊天页点开一个可识别的好友单聊。' }
+  if (op === 'selected') {
+    return { matched: selected.length === 1 && row.id === id, count: selected.length }
   }
-  if (op === 'bind') return { id: row.id, name: row.name }
+  if (op === 'bind') {
+    if (selected.length !== 1 || !row.name || !/^0:1:\d+:\d+$/.test(row.id)) {
+      return { error: '请先在聊天页点开一个可识别的好友单聊。' }
+    }
+    return { id: row.id, name: row.name }
+  }
+  if (selected.length !== 1) return { error: '无法确认唯一选中的会话，已停止。' }
   if (row.id !== id) return { error: '会话已切换，操作停止。' }
 
   const editors = all('[data-e2e="msg-input"] [contenteditable="true"], .DraftEditor-root [contenteditable="true"]')
-  if (editors.length !== 1) return { error: '找不到唯一的聊天输入框。' }
+  if (editors.length !== 1) return { waiting: true, error: '找不到唯一的聊天输入框。' }
   const editor = editors[0]
   const text = el => el.innerText.replaceAll('\xa0', ' ').trim()
   const nodes = all('[data-e2e="msg-item-content"]')
@@ -62,7 +73,8 @@ function inspect({ op, id, message, skip, day, before }) {
     return { el, mine, status, room: String(msg?.conversationId), key: String(msg?.serverId || ''),
       date: Number.isFinite(ms) ? new Date(ms + 28800000).toISOString().slice(0,10) : '' }
   })
-  if (!history.length || history.some(m => m.room !== id)) return { error: '无法核对聊天记录与当前会话。' }
+  if (!history.length) return { waiting: true, error: '该单聊没有加载出聊天记录，请检查网页。' }
+  if (history.some(m => m.room !== id)) return { waiting: true, error: '无法核对聊天记录与当前会话。' }
   if (op === 'receipt') {
     const last = history.at(-1)
     return { ok: !!(last.mine && last.key && last.key !== before && !last.status &&
@@ -71,7 +83,7 @@ function inspect({ op, id, message, skip, day, before }) {
   if (skip && history.some(m => !m.date || m.status)) return { error: '已有消息的时间或发送状态不明确。' }
   if (skip && history.some(m => m.mine && m.date === day)) return { skip: true }
   if (skip && !history.some(m => m.date && m.date < day)) {
-    return { error: '未加载到昨天或更早的记录，无法判断今天是否发过。' }
+    return { waiting: true, error: '未加载到昨天或更早的记录，无法判断今天是否发过。' }
   }
   const buttons = all('[data-e2e="msg-send"], .messageMsgInputpublishBtn')
   if (op === 'send') {
@@ -97,6 +109,60 @@ async function read(page, args) {
   return result
 }
 
+// Virtualized lists can replace or reorder rows during a click. Resolve the
+// conversation ID again for each attempt and never reuse a numeric row index.
+async function selectChat(page, id) {
+  let attempts = 0
+  let blocked = false
+  let count = 0
+  for (let step = 0; step < 36 && attempts < 3; step++) {
+    const handle = await page.evaluateHandle(inspect, { op: 'locate', id, clickRow: attempts === 2 })
+    try {
+      const element = handle.asElement()
+      if (!element) {
+        const state = await handle.jsonValue()
+        if (state.selected) return
+        if (state.error && step >= 3) throw new Notice(state.error)
+        await page.waitForTimeout(350)
+        continue
+      }
+      attempts++
+      try {
+        await element.click({ timeout: 2200 })
+        blocked = false
+      } catch {
+        blocked = true
+        await page.waitForTimeout(300)
+        continue
+      }
+    } finally { await handle.dispose() }
+    for (let poll = 0; poll < 12; poll++) {
+      await page.waitForTimeout(200)
+      const state = await read(page, { op: 'selected', id })
+      if (state.matched) return
+      count = state.count
+    }
+  }
+  if (!attempts) throw new Notice('未找到好友，请先打开该单聊使其回到最近列表。')
+  if (blocked) throw new Notice('无法点击目标单聊，请检查抖音聊天页是否有弹窗遮挡。')
+  throw new Notice('未能选中目标单聊（已尝试 ' + attempts + ' 次，选中行数 ' + count + '）。请检查聊天页是否可正常切换。')
+}
+
+async function waitForChat(page, args) {
+  let lastError
+  // Require two observations to avoid matching a partially rendered editor.
+  let ready = false
+  for (let i = 0; i < 25; i++) {
+    await page.waitForTimeout(300)
+    const result = await page.evaluate(inspect, { ...args, op:'probe' })
+    if (result.error && !result.waiting) throw new Notice(result.error)
+    if (result.skip || (result.ready && ready)) return result
+    ready = result.ready
+    lastError = result.error
+  }
+  throw new Notice(lastError || '聊天页仍在加载，请稍后重试。')
+}
+
 export class Douyin {
   constructor(context) { this.context = context }
   async open() {
@@ -119,16 +185,8 @@ export class Douyin {
       await page.goto(CHAT, { waitUntil: 'domcontentloaded', timeout: 25000 })
       await page.locator('[data-e2e="conversation-item"]').first().waitFor({timeout: 15000})
         .catch(() => { throw new Notice('未加载会话列表，请检查登录或网页版本。') })
-      await page.waitForTimeout(850)
-      let found = false
-      for (let i = 0; i < 32; i++) {
-        const result = await read(page, { ...args, op: 'select' })
-        if (result.selected) { found = true; break }
-        await page.waitForTimeout(350)
-      }
-      requireThat(found, '未找到好友，请先打开该单聊使其回到最近列表。')
-      await page.waitForTimeout(1200)
-      const probe = await read(page, { ...args, op: 'probe' })
+      await selectChat(page, job.id)
+      const probe = await waitForChat(page, args)
       if (probe.skip) return 'skip'
       if (check) return 'ready'
       reserve()
