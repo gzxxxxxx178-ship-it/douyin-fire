@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { runDesktop } from './desktop.js'
 import { updates } from './updates.js'
-import { reporter } from './progress.js'
+import { progress, reporter } from './progress.js'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Douyin } from './chat.js'
@@ -41,7 +41,7 @@ async function browser(dir, headless, configure) {
   }
 }
 
-export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater, report} = {}) {
+export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater, report, attach} = {}) {
   mkdirSync(dir, {recursive:true})
   const store = storage(dir)
   const context = await browser(dir,headless,configure)
@@ -63,7 +63,8 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       })
     }
     const service = new Scheduler(store, new Douyin(context), Date.now, changed, alert)
-    const publish=reporter(service,report)
+    const publish=reporter(service,report,!!attach)
+    attach?.(service)
     publish()
     // Finish persisting the last result before another scheduler reads the file.
     const operations=new Set()
@@ -109,6 +110,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       try {
         const value = await track(service.action(op,input))
         if (op === 'status') {
+          value.summary=progress(service)
           value.allowStandby = allowStandby
           value.hasStartup = !!startup
           value.hasUpdates = !!updater
@@ -134,9 +136,10 @@ export async function start(dir, {headless = false, configure, schedule = true, 
 }
 
 // Standby never opens the panel. The browser only exists while due jobs run.
-export async function standbyLoop(dir, signal, {configure, now = Date.now, wait, alert, report} = {}) {
+export async function standbyLoop(dir, signal, {configure, now = Date.now, wait, alert, report, attach} = {}) {
   const {setTimeout:delay} = await import('node:timers/promises')
-  const sleep = wait ?? (ms => delay(ms, undefined, {signal}).catch(err=>{
+  let interrupt
+  const sleep = wait ?? (ms => delay(ms, undefined, {signal:AbortSignal.any([signal,interrupt.signal])}).catch(err=>{
     if (err.name !== 'AbortError') throw err
   }))
   let context
@@ -144,9 +147,11 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait,
     context ??= await browser(dir,true,configure)
     return new Douyin(context).process(...args)
   }}
-  const service = new Scheduler(storage(dir),chat,now,()=>publish(),alert)
-  const publish=reporter(service,report)
+  const service = new Scheduler(storage(dir,now),chat,now,()=>publish(),alert)
+  const publish=reporter(service,report,!!attach)
+  attach?.(service,()=>interrupt?.abort())
   while (!signal.aborted) {
+    interrupt=new AbortController()
     publish()
     try {
       while (!signal.aborted && await service.tick()) {
@@ -158,7 +163,7 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait,
     }
     if (signal.aborted) break
     if (service.fault) throw new Notice('待机调度失败。')
-    await sleep(60000 - (now() % 60000))
+    if (!interrupt.signal.aborted) await sleep(60000 - (now() % 60000))
   }
 }
 
@@ -169,7 +174,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const updater=updates(dir,alert)
     const report=process.argv.includes('--tray') ? line=>console.log(line) : undefined
     await runDesktop(dir, {start:(dir,opts)=>start(dir,{...opts,startup:loginStartup,alert,updater,report}),
-      updater,alert,
+      updater,alert,report,
       standbyLoop:(dir,signal,opts)=>standbyLoop(dir,signal,{...opts,report}),
       standby:process.argv.includes('--standby'),
       trayInput:process.argv.includes('--tray') ? process.stdin : undefined})

@@ -7,12 +7,12 @@ export function progress(service) {
   const {day,time}=clock(now)
   const {jobs,days}=service.data
   let enabled=0, sent=0, skip=0, failed=0, uncertain=0, waiting=0, legacy=0
-  let login=false, next='', tomorrow=''
+  let login=!!service.data.loginHold, next='', tomorrow=''
   for (const j of jobs) {
     const active=j.enabled && j.checked
     const locked=days[j.id]===day
-    const due=active && j.start<=day && !locked
     const result=j.lastRun?.day===day ? j.lastRun.kind : null
+    const due=active && j.start<=day && !locked && !(result==='skip' && j.skip)
     if (j.loginRequired) login=true
     if (active) {
       enabled++
@@ -25,6 +25,7 @@ export function progress(service) {
     else if (locked && result==='skip') skip++
     else if (locked) legacy++
     else if (result==='error' || j.retryDay===day) failed++
+    else if (result==='skip' && j.skip) skip++
     else if (due) waiting++
     else if (result==='skip') skip++
   }
@@ -35,7 +36,7 @@ export function progress(service) {
   const color=problem ? 'red' : !enabled ? 'gray' : waiting || !total ? 'orange' : 'green'
   const state=problem || (color==='gray' ? jobs.length ? '全暂停' : '无计划' :
     color==='green' ? '已完成' : service.sendingId ? '执行中' : '待执行')
-  const when=service.fault ? '已停止' : offline ? '联网后' :
+  const when=service.fault ? '已停止' : service.data.loginHold ? '验证后' : offline ? '联网后' :
     next ? next<=time ? '到期' : next : tomorrow ? '明日'+tomorrow : '无'
   return {color,state,total,sent,skip,failed,uncertain,waiting,legacy,when}
 }
@@ -93,14 +94,25 @@ export function trayLine(service) {
   return 'stats:'+s.color+':'+formatProgress(s)
 }
 
-export function reporter(service,emit) {
+export function reporter(service,emit,controls=false) {
   if (!emit) return ()=>{}
-  let last=''
+  let last='',previous=''
   return ()=>{
-    const line=trayLine(service)
+    const summary=progress(service)
+    const line='stats:'+summary.color+':'+formatProgress(summary)
     if (line!==last) {
       last=line
       emit(line)
+    }
+    if (!controls) return
+    const {jobs,loginHold,restoredDay}=service.data
+    const flags=[jobs.some(j=>j.enabled),jobs.some(j=>j.suspended && j.checked) && !service.busy,
+      service.retryAfter>service.now(),loginHold,service.fault,service.store.backupIssue,
+      restoredDay===clock(service.now()).day].map(v=>v?'1':'0').join('')
+    const command='controls:'+flags+':'+summary.failed+':'+summary.uncertain
+    if (command!==previous) {
+      previous=command
+      emit(command)
     }
   }
 }

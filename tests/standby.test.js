@@ -132,7 +132,7 @@ test('关闭管理页后保留到期任务，待机执行模拟会话一次再�
   assert.equal(sent.length,1)
   assert.equal(storage(dir).load().days[job.id],clock().day)
 })
-test('模拟登录过期后暂停，管理页强制去重补发，检查新版和断网提示',{timeout:45000},async t=>{
+test('模拟登录过期后验证并恢复，强制去重补发，检查新版和断网提示',{timeout:45000},async t=>{
   const dir=fixture(t,[job]), alerts=[], sent=[]
   let expired=true
   const app=await start(dir,{schedule:false,headless:true,alert:kind=>alerts.push(kind),
@@ -153,15 +153,23 @@ test('模拟登录过期后暂停，管理页强制去重补发，检查新版�
     assert.equal((await app.service.tick()).kind,'error')
     assert.deepEqual(alerts,['login'])
     assert.equal(sent.length,0)
+    assert.equal(app.service.status().loginHold,true)
+    await p.locator('#recover-login').click()
+    await p.locator('#yes').click()
+    await p.locator('#toast').filter({hasText:'重新登录'}).waitFor()
+    assert.equal(app.service.status().loginHold,true)
     expired=false
-    await p.getByRole('button',{name:'补发一次'}).click()
-    assert.ok(await p.locator('#once-skip').isChecked() && await p.locator('#once-skip').isDisabled())
-    await p.locator('#once-send').click()
+    await p.locator('#recover-login').click()
+    await p.locator('#yes').click()
+    await p.locator('#login-hold').waitFor({state:'hidden'})
+    assert.equal(app.service.status().loginHold,false)
+    assert.equal(sent.length,0)
+    await app.service.tick()
     await p.locator('.event.sent').waitFor()
     assert.equal(sent.length,1)
     assert.equal((await app.service.action('sendAllOnce',{day:clock().day,confirmed:true})).skip,1)
     assert.equal(sent.length,1)
-    assert.equal(app.service.status().jobs[0].enabled,false)
+    assert.equal(app.service.status().jobs[0].enabled,true)
   } finally {await app.context.close()}
 })
 test('同一资料目录只有一个实例，再次启动触发唤醒',async t=>{

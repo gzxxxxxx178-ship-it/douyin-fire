@@ -3,7 +3,7 @@ import { LoginRequired, NetworkUnavailable, Notice, requireThat } from './schedu
 export const CHAT = 'https://www.douyin.com/chat'
 
 // Runs inside the chat tab. Only identity, eligibility and result flags leave the page.
-function inspect({ op, id, message, skip, day, before, clickRow }) {
+function inspect({ op, id, ids, message, skip, day, before, clickRow }) {
   if (location.origin !== 'https://www.douyin.com' || !/^\/chat\/?$/.test(location.pathname)) {
     return { error: '当前页面不是抖音聊天页。' }
   }
@@ -20,7 +20,7 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
       if (usable(value)) return value
     }
   }
-  if (all('[data-e2e="login-container"]').length) return { error: '登录已失效，请重新登录。' }
+  if (all('[data-e2e="login-container"],[data-e2e="login-modal"]').length) return { login:true, error: '登录已失效，请重新登录。' }
   const active = '.conversationConversationItemcurConversation'
   const rows = all('[data-e2e="conversation-item"]').map(el => {
     const conv = prop(el, 'conversation')
@@ -30,6 +30,7 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
       selected: el.matches(active) || !!el.querySelector(active)
     }
   })
+  if (op==='verify') return {known:rows.some(r=>ids.includes(r.id))}
   const selected = rows.filter(r => r.selected)
   const row = selected[0]
   if (op === 'locate') {
@@ -119,6 +120,7 @@ function inspect({ op, id, message, skip, day, before, clickRow }) {
 
 async function read(page, args) {
   const result = await page.evaluate(inspect, args)
+  if (result.login) throw new LoginRequired()
   if (result.error) throw new Notice(result.error)
   return result
 }
@@ -135,6 +137,7 @@ async function selectChat(page, id) {
       const element = handle.asElement()
       if (!element) {
         const state = await handle.jsonValue()
+        if (state.login) throw new LoginRequired()
         if (state.selected) return
         if (state.error && step >= 3) throw new Notice(state.error)
         await page.waitForTimeout(350)
@@ -169,12 +172,36 @@ async function waitForChat(page, args) {
   for (let i = 0; i < 25; i++) {
     await page.waitForTimeout(300)
     const result = await page.evaluate(inspect, { ...args, op:'probe' })
+    if (result.login) throw new LoginRequired()
     if (result.error && !result.waiting) throw new Notice(result.error)
     if (result.skip || (result.ready && ready)) return result
     ready = result.ready
     lastError = result.error
   }
   throw new Notice(lastError || '聊天页仍在加载，请稍后重试。')
+}
+
+async function loadChat(page) {
+  // Only retry connectivity problems before a conversation is opened.
+  try {
+    await page.goto(CHAT, { waitUntil: 'domcontentloaded', timeout: 25000 })
+  } catch (error) {
+    if (error.name === 'TimeoutError' ||
+      /net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|CONNECTION_(?:TIMED_OUT|REFUSED|RESET|CLOSED)|PROXY_CONNECTION_FAILED|TIMED_OUT)\b/.test(error.message)) {
+      throw new NetworkUnavailable()
+    }
+    throw error
+  }
+  const conversation = page.locator('[data-e2e="conversation-item"]').first()
+  const login = page.locator('[data-e2e="login-container"]:visible, [data-e2e="login-modal"]:visible, [data-e2e="login-button"]:visible')
+    .or(page.getByText(/^(扫码登录|登录后查看消息|登录后查看私信|登录抖音)$/).filter({visible:true})).first()
+  await conversation.or(login).first().waitFor({timeout: 15000})
+    .catch(async () => {
+      if (await page.evaluate(()=>!navigator.onLine).catch(()=>false)) throw new NetworkUnavailable()
+      if (await login.isVisible() || /\/login(?:[/?#]|$)/.test(page.url())) throw new LoginRequired()
+      throw new Notice('未加载会话列表，请检查登录或网页版本。')
+    })
+  if (await login.isVisible() && !await conversation.isVisible()) throw new LoginRequired()
 }
 
 export class Douyin {
@@ -192,30 +219,23 @@ export class Douyin {
     requireThat(this.tab && !this.tab.isClosed(), '请先打开抖音聊天并选中好友。')
     return read(this.tab, {op:'bind'})
   }
+  async verifyLogin(ids) {
+    const page=await this.context.newPage()
+    try {
+      await loadChat(page)
+      // A different signed-in account must not release the hold.
+      for (let i=0;i<10;i++) {
+        if ((await read(page,{op:'verify',ids})).known) return
+        await page.waitForTimeout(250)
+      }
+      throw new Notice('未找到原计划的单聊。请确认账号，并在聊天页打开一位计划好友后再验证。')
+    } finally { await page.close().catch(()=>{}) }
+  }
   async process(job, day, check, reserve) {
     const page = await this.context.newPage()
     const args = { id: job.id, day, skip: job.skip }
     try {
-      // Only retry connectivity problems before a conversation is opened.
-      try {
-        await page.goto(CHAT, { waitUntil: 'domcontentloaded', timeout: 25000 })
-      } catch (error) {
-        if (error.name === 'TimeoutError' ||
-          /net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|CONNECTION_(?:TIMED_OUT|REFUSED|RESET|CLOSED)|PROXY_CONNECTION_FAILED|TIMED_OUT)\b/.test(error.message)) {
-          throw new NetworkUnavailable()
-        }
-        throw error
-      }
-      const conversation = page.locator('[data-e2e="conversation-item"]').first()
-      const login = page.locator('[data-e2e="login-modal"]:visible, [data-e2e="login-button"]:visible')
-        .or(page.getByText(/^(扫码登录|登录后查看消息|登录后查看私信|登录抖音)$/).filter({visible:true})).first()
-      await conversation.or(login).first().waitFor({timeout: 15000})
-        .catch(async () => {
-          if (await page.evaluate(()=>!navigator.onLine).catch(()=>false)) throw new NetworkUnavailable()
-          if (await login.isVisible() || /\/login(?:[/?#]|$)/.test(page.url())) throw new LoginRequired()
-          throw new Notice('未加载会话列表，请检查登录或网页版本。')
-        })
-      if (await login.isVisible() && !await conversation.isVisible()) throw new LoginRequired()
+      await loadChat(page)
       await selectChat(page, job.id)
       const probe = await waitForChat(page, args)
       if (probe.skip) return 'skip'

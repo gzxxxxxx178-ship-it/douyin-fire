@@ -3,17 +3,23 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.5.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
 
 internal sealed class Tray : ApplicationContext
 {
     Process node;
     readonly Timer retry = new Timer();
+    readonly Timer watchdog = new Timer();
+    int missingPulses;
+    bool watchingNetwork;
+    readonly ToolStripItem pause, resume;
+    readonly ToolStripMenuItem issues = new ToolStripMenuItem("查看异常");
     readonly int[] delays = {2000,8000,30000};
     int failures;
     DateTime launched;
@@ -61,6 +67,14 @@ internal sealed class Tray : ApplicationContext
         status.Enabled = false;
         menu.Items.Add("打开管理页",null,delegate { Send("wake"); });
         menu.Items.Add(new ToolStripSeparator());
+        pause=menu.Items.Add("暂停全部定时",null,delegate { Send("pause"); });
+        resume=menu.Items.Add("恢复定时",null,delegate { Send("resume"); });
+        pause.Enabled=resume.Enabled=false;
+        menu.Items.Add(issues);
+        // Reuse fixed rows. No profile, names, chats or Edge access from the menu.
+        for(int i=0;i<8;i++) issues.DropDownItems.Add("").Enabled=false;
+        SetIssues("0000000",0,0);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出并停止调度",null,delegate { Send("exit"); });
         icon.ContextMenuStrip = menu;
         icon.Icon = MakeIcon(Color.FromArgb(255,120,24));
@@ -75,6 +89,8 @@ internal sealed class Tray : ApplicationContext
             try { Launch(true); }
             catch { Recover(); }
         };
+        watchdog.Interval=15000;
+        watchdog.Tick+=delegate { CheckHealth(); };
         Launch(standby);
     }
 
@@ -94,7 +110,11 @@ internal sealed class Tray : ApplicationContext
     {
         string text;
         switch (kind) {
-            case "login": text = "抖音需要重新登录。打开管理页登录后，请核对已暂停的计划。"; break;
+            case "login": text = "定时队列已暂停。请在管理页重新登录，再选择验证登录并恢复。"; break;
+            case "stalled": text = "调度长时间无响应。若仍未恢复，拾火会自动重启调度进程。"; break;
+            case "control": text = "定时开关未更新。请等待当前操作完成，检查后重试。"; break;
+            case "restored": text = "配置已从本机备份恢复。计划已暂停，今天不会重复执行，请核对设置。"; break;
+            case "backup": text = "计划备份未能更新。请检查本机磁盘和写入权限。"; break;
             case "failed": text = "任务未进入发送阶段。请查看执行记录，排查后再手动补发。"; break;
             case "offline": text = "暂时无法连接抖音，未发送。当天恢复联网后将自动重试。"; break;
             case "uncertain": text = "发送结果待核对，今天不会再次发送。请查看抖音聊天记录。"; break;
@@ -144,8 +164,78 @@ internal sealed class Tray : ApplicationContext
         previous.Dispose();
     }
 
+    void SetIssues(string flags,int failed,int uncertain)
+    {
+        string[] messages={
+            flags[4]=='1' ? "调度停止 · 请检查本机配置" : "",
+            flags[3]=='1' ? "需重新登录 · 请打开管理页验证" : "",
+            flags[2]=='1' ? "连接中断 · 等待重试" : "",
+            flags[5]=='1' ? "备份写入异常 · 请检查磁盘" : "",
+            flags[6]=='1' ? "已从备份恢复 · 请核对计划" : "",
+            failed>0 ? "失败 "+failed+" 项 · 请检查执行记录" : "",
+            uncertain>0 ? "待核对 "+uncertain+" 项 · 当天不重发" : ""
+        };
+        int shown=0;
+        foreach(string item in messages) {
+            if(item.Length==0) continue;
+            var row=issues.DropDownItems[shown++];
+            row.Text=item;
+            row.Available=true;
+        }
+        issues.Text=shown>0 ? "查看异常" : "查看异常 · 暂无";
+        if(shown==0) {
+            var row=issues.DropDownItems[shown++];
+            row.Text="暂无异常记录";
+            row.Available=true;
+        }
+        for(int i=shown;i<issues.DropDownItems.Count;i++) issues.DropDownItems[i].Available=false;
+    }
+
+    void OnNetworkChange(object sender, NetworkAvailabilityEventArgs e)
+    {
+        if(e.IsAvailable) Post(delegate { if(watchingNetwork) Send("online"); });
+    }
+
+    void WatchNetwork(bool on)
+    {
+        if(watchingNetwork==on) return;
+        try {
+            if(on) NetworkChange.NetworkAvailabilityChanged+=OnNetworkChange;
+            else NetworkChange.NetworkAvailabilityChanged-=OnNetworkChange;
+            watchingNetwork=on;
+        } catch { /* The timed retry path remains active. */ }
+    }
+
+    // Count actual timer ticks, not elapsed wall time. A sleep/resume or clock
+    // adjustment cannot cause an immediate worker restart.
+    void CheckHealth()
+    {
+        if(stopping || disposed || node==null || node.HasExited) return;
+        if(++missingPulses==6) Alert("stalled");
+        if(missingPulses<8) return;
+        missingPulses=0;
+        try {
+            Record("worker-timeout");
+            node.Kill(); // Only our child. The Exited handler owns bounded recovery.
+        } catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { Alert("stalled"); }
+    }
+
     void Receive(string line)
     {
+        if (line=="pulse") { missingPulses=0; return; }
+        if (line.StartsWith("controls:",StringComparison.Ordinal)) {
+            var parts=line.Split(':');
+            int failed,uncertain;
+            if(parts.Length!=4 || parts[1].Length!=7 || parts[1].Trim('0','1').Length!=0 ||
+                !int.TryParse(parts[2],out failed) || !int.TryParse(parts[3],out uncertain)) return;
+            var flags=parts[1];
+            pause.Enabled=flags[0]=='1' && flags[4]=='0';
+            resume.Enabled=flags[1]=='1' && flags[4]=='0' && flags[3]=='0';
+            SetIssues(flags,failed,uncertain);
+            WatchNetwork(flags[2]=='1');
+            return;
+        }
         if (line == "panel" || line == "standby") {
             status.Text = line == "panel" ? "拾火 · 管理页已打开" : "拾火 · 省内存待机";
             UpdateTip();
@@ -165,6 +255,10 @@ internal sealed class Tray : ApplicationContext
 
     void Recover()
     {
+        watchdog.Stop();
+        WatchNetwork(false);
+        pause.Enabled=resume.Enabled=false;
+        SetIssues("0000100",0,0);
         if (stopping || disposed) return;
         if (failures>=delays.Length) {
             Record("recovery-limit");
@@ -226,6 +320,8 @@ internal sealed class Tray : ApplicationContext
         catch { child.Dispose(); node=null; throw; }
         child.BeginErrorReadLine();
         child.BeginOutputReadLine();
+        missingPulses=0;
+        watchdog.Start();
     }
 
     void Send(string request)
@@ -254,6 +350,8 @@ internal sealed class Tray : ApplicationContext
     {
         if (disposing && !disposed) {
             disposed = true;
+            WatchNetwork(false);
+            watchdog.Dispose();
             retry.Dispose();
             icon.Visible = false;
             var flame = icon.Icon;

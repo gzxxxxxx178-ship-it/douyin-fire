@@ -54,7 +54,7 @@ try {
   Write-Output 'Login startup tests passed. Standby target, path change, disable and conflict handling verified.'
   $type = $assembly.GetType('Tray',$true)
   $cacheDir=New-Item -ItemType Directory -Path (Join-Path $profileDir 'Shihuo')
-  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.5.1'} | ConvertTo-Json |
+  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.6.0'} | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $cacheDir.FullName 'updates.json')
   $tray = [Activator]::CreateInstance($type)
   $nativeNotify=$tray.Notify
@@ -117,6 +117,41 @@ try {
   }
   Write-Output 'Recovered a killed worker. Notification dispatch and throttling passed.'
   if ($script:notifications.Count -ne 5) {throw 'Unexpected notification count'}
+  $pause=$type.GetField('pause','NonPublic,Instance').GetValue($tray)
+  $resume=$type.GetField('resume','NonPublic,Instance').GetValue($tray)
+  $issues=$type.GetField('issues','NonPublic,Instance').GetValue($tray)
+  if (!$pause.Enabled -or $resume.Enabled) {throw 'Unexpected initial control state'}
+  $pause.PerformClick()
+  Wait-TrayState { !$pause.Enabled -and $resume.Enabled -and $icon.Text.Contains('全暂停') }
+  $resume.PerformClick()
+  Wait-TrayState { $pause.Enabled -and !$resume.Enabled -and $icon.Text.Contains('已完成') }
+  if ($child.HasExited -or !$icon.Text.Contains('待机')) {throw 'Tray action woke the panel'}
+  if (Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$child.Id+" AND Name='msedge.exe'")) {throw 'Unexpected browser'}
+  $receive.Invoke($tray,[object[]]@('controls:1011000:2:1'))
+  $rows=($issues.DropDownItems | Where-Object Available | ForEach-Object Text) -join ' '
+  if ($rows -notmatch '需重新登录.*连接中断.*失败 2.*待核对 1' -or $rows -match 'example') {throw 'Issue menu summary incorrect'}
+  $receive.Invoke($tray,[object[]]@('controls:1000000:0:0'))
+  if($issues.Text -notmatch '暂无'){throw 'Old issues remained'}
+  Write-Output 'Native menu paused and resumed schedules without Edge. Anonymous issue list passed.'
+  # Advance only the watchdog counter on this isolated worker. A healthy pulse
+  # must cancel recovery, and only consecutive missing pulses may replace it.
+  $missing=$type.GetField('missingPulses','NonPublic,Instance')
+  $watch=$type.GetMethod('CheckHealth',[Reflection.BindingFlags]'NonPublic,Instance')
+  $missing.SetValue($tray,5)
+  $watch.Invoke($tray,$null)
+  if(!$alerts.ContainsKey('stalled') -or $child.HasExited){throw 'Stall warning missing'}
+  $receive.Invoke($tray,[object[]]@('pulse'))
+  if ($missing.GetValue($tray) -ne 0){throw 'Pulse not recognized'}
+  $oldId=$child.Id
+  $missing.SetValue($tray,7)
+  $watch.Invoke($tray,$null)
+  Wait-TrayState {
+    $replacement=$worker.GetValue($tray)
+    $replacement -and $replacement.Id -ne $oldId -and $icon.Text.Contains('已发送 1')
+  }
+  $child=$worker.GetValue($tray)
+  if ($child.HasExited -or !$icon.Text.Contains('跳过 1')){throw 'Lost prior results'}
+  Write-Output 'Watchdog warning, heartbeat reset, worker replacement and deduplication passed.'
   if ($InteractiveCheck) {
     $nativeNotify.Invoke('隔离测试通知，未向好友发送消息。',[System.Windows.Forms.ToolTipIcon]::Info)
     $icon.ContextMenuStrip.Items[1].PerformClick()
@@ -131,12 +166,12 @@ try {
     if ($child.HasExited) {throw 'Closing Edge ended the worker'}
     Write-Output 'Interactive tray passed. Native notification requested, panel opened and closed to standby.'
   }
-  $icon.ContextMenuStrip.Items[3].PerformClick()
+  $icon.ContextMenuStrip.Items[$icon.ContextMenuStrip.Items.Count-1].PerformClick()
   Wait-TrayState { $child.HasExited }
   if ($child.ExitCode -ne 0) { throw 'Tray exit failed' }
   Wait-TrayState { !$icon.Visible }
   $history=Get-Content -LiteralPath (Join-Path $cacheDir.FullName 'lifecycle.log') -Raw
-  if ($history -notmatch 'worker-exit' -or $history -notmatch 'exit-requested') { throw 'Missing exit reason' }
+  if ($history -notmatch 'worker-exit' -or $history -notmatch 'worker-timeout' -or $history -notmatch 'exit-requested') { throw 'Missing exit reason' }
   Write-Output 'Tray smoke passed. No console window, duplicate closed, exit stopped the scheduler.'
 } finally {
   if ($duplicate -and !$duplicate.HasExited) { $duplicate.Kill(); $duplicate.WaitForExit() }

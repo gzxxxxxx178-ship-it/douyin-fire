@@ -24,6 +24,10 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 ## 验证后台恢复与提醒
 
+默认 `tests/tray.ps1` 在隔离目录中调用托盘菜单处理程序，检查暂停、仅恢复统一暂停项、匿名异常菜单和心跳超时恢复。完整超时测试运行 `pwsh -NoProfile -STA -File tests/watchdog.ps1`，在临时副本中阻塞首次启动的调度进程，等待约两分钟后恢复，再检查真实心跳和正常退出。两项检查都无需移动系统鼠标。
+
+`node --test tests/resilience.test.js tests/recovery-ui.test.js` 使用临时配置和模拟聊天页，覆盖断网退避、重连、登录失效、错误账号、遗漏名单、取消和去重、待核对、配置损坏恢复和不同宽度下的进度条。不要为验证故障切断真实电脑网络。
+
 在 Windows 交互桌面运行 `pwsh -NoProfile -STA -File tests/tray.ps1 -InteractiveCheck`。测试在临时目录内启动托盘类，终止它创建的调度子进程，等待新的进程进入待机。检查通知分发与限频，再发出一条测试通知，打开独立 Edge 并关闭窗口，验证回到待机以及主动退出。测试不会使用个人资料或更改实际启动项。系统通知是否展示取决于 Windows 设置。
 
 用 `npm test` 验证关窗后定时执行、未登录的模拟页、失败补发、待核对锁与旧记录兼容。版本检查通过模拟响应覆盖网络失败、缓存和无效版本。更新查询与好友配置分别存储，发布时同步 package.json、锁文件、管理页和两个启动器的版本。
@@ -34,7 +38,7 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 ## 内存测量
 
-在含 v0.4.0 历史的 Git 源码目录中运行 `pwsh -NoProfile -File scripts/measure-tray.ps1 -Rounds 7`。脚本从原版提交和当前源码分别编译托盘，使用相同的测试入口自动退出。每轮两版交替先后启动，使用隔离目录、相同的未来计划和更新缓存。等待 4 秒后以 400 毫秒间隔采样 5 次，比较托盘和 Node.js 合计私有内存、工作集的中位数。此测试只测空闲待机，不能用于估算浏览器运行中的峰值。
+在含 v0.5.1 历史的 Git 源码目录中运行 `pwsh -NoProfile -File scripts/measure-tray.ps1 -Rounds 7 -WarmupSeconds 20`。脚本从该提交和当前源码分别编译托盘，使用相同的测试入口自动退出。每轮交替先后启动，使用隔离目录、相同的未来计划、快照和更新缓存。等待 20 秒覆盖新版首次心跳，再以 400 毫秒间隔采样 5 次，比较托盘和 Node.js 合计私有内存、工作集的中位数。此测试只测空闲待机，不能用于估算浏览器运行中的峰值。
 
 用 `node --test tests/progress.test.js` 验证跨日更新、异常优先级和旧版记录兼容。用 `tests/tray.ps1` 验证真实通知区域图标、中文摘要、进程恢复后重新读取统计，以及四种火焰图标像素的差异。
 
@@ -55,7 +59,7 @@ node scripts/demo.js
 pwsh -NoProfile -File scripts/package.ps1
 ```
 
-产物为 dist/Shihuo-win-x64.zip。程序会自动检查新版，安装仍需手动进行。替换版本前从托盘退出并备份本机配置，不要把数据目录放入分发包。
+产物为 dist/Shihuo-win-x64.zip。应用文件按 `scripts/package.ps1` 中的清单复制，增加源码或测试文件时同步清单。只有通过解压后的冒烟检查才替换原便携包。程序会自动检查新版，安装仍需手动进行。替换版本前从托盘退出并备份本机配置，不要把数据目录放入分发包。
 
 ## 维护
 

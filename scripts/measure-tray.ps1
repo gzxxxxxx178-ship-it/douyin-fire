@@ -1,9 +1,9 @@
 # Run from the source checkout. Both versions use the same measurement entry point.
-param([ValidateRange(3,15)][int]$Rounds=5)
+param([ValidateRange(3,15)][int]$Rounds=7,[ValidateRange(4,90)][int]$WarmupSeconds=20)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $repo
-$base='5538fe0e5cc411a0d8ff863f92f90012449c1531'
+$base='a692c33779e87d5d876066d6ce47f16286de4d29'
 $parent=(New-Item -ItemType Directory -Path 'test-results' -Force).FullName
 $root=Join-Path $parent ('tray-memory-'+[guid]::NewGuid())
 $null=New-Item -ItemType Directory -Path $root
@@ -15,7 +15,7 @@ function Get-Median($Values) {
 }
 try {
   git archive --format=zip --output="$root/baseline.zip" $base src scripts/Tray.cs scripts/LoginStartup.cs package.json
-  if ($LASTEXITCODE) { throw 'Cannot export v0.4.0' }
+  if ($LASTEXITCODE) { throw 'Cannot export v0.5.1' }
   [IO.Compression.ZipFile]::ExtractToDirectory("$root/baseline.zip","$root/baseline")
   $null=New-Item -ItemType Directory "$root/candidate/scripts"
   Copy-Item -LiteralPath 'src','package.json' -Recurse -Destination "$root/candidate"
@@ -40,9 +40,10 @@ class Meter {
             timer.Interval=250;
             timer.Tick+=delegate {
                 if (++ticks==4 && icon.Visible) File.WriteAllText("worker.id",child.Id.ToString());
-                if (ticks>=80 || File.Exists("finish")) {
+                if (ticks>=520 || File.Exists("finish")) {
                     timer.Stop();
-                    icon.ContextMenuStrip.Items[3].PerformClick();
+                    var items=icon.ContextMenuStrip.Items;
+                    items[items.Count-1].PerformClick();
                 }
             };
             timer.Start();
@@ -68,10 +69,14 @@ class Meter {
         $work=Join-Path $root "$v-$i"
         $profile=(New-Item -ItemType Directory -Path "$work/Shihuo").FullName
         @{jobs=$jobs;logs=@();days=@{}} | ConvertTo-Json -Depth 5 -Compress | Set-Content "$profile/state.json"
-        @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.4.0'} | ConvertTo-Json | Set-Content "$profile/updates.json"
+        @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.5.1'} | ConvertTo-Json | Set-Content "$profile/updates.json"
+        # Use a warm profile after migration. No snapshot writes during idle sampling.
+        $backup=New-Item -ItemType Directory -Path "$profile/backups"
+        $settings=@($jobs | ForEach-Object { @{name=$_.name;message=$_.message;id=$_.id;time=$_.time;skip=$true} })
+        @{seq=1;jobs=$settings} | ConvertTo-Json -Depth 5 -Compress | Set-Content (Join-Path $backup.FullName 'plans-1.json')
         $instances[$v]=Start-Process -FilePath "$root/$v/Shihuo-Standby.exe" -WindowStyle Hidden -WorkingDirectory $work -Environment @{LOCALAPPDATA=$work} -PassThru
       }
-      Start-Sleep -Seconds 4
+      Start-Sleep -Seconds $WarmupSeconds
       foreach ($v in $versions) {
         $work=Join-Path $root "$v-$i"
         $workerId=[int](Get-Content "$work/worker.id" -Raw)
@@ -84,6 +89,7 @@ class Meter {
         foreach ($v in $versions) {
           $a=$instances[$v];$b=$instances[$v+'Node']
           $a.Refresh();$b.Refresh()
+          if($a.HasExited -or $b.HasExited){throw 'Process exited during sampling'}
           $data+=[pscustomobject]@{Version=$v;Round=$i;Tray=$a.PrivateMemorySize64/1MB;Worker=$b.PrivateMemorySize64/1MB;
             Private=($a.PrivateMemorySize64+$b.PrivateMemorySize64)/1MB;Working=($a.WorkingSet64+$b.WorkingSet64)/1MB}
         }

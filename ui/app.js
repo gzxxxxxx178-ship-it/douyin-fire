@@ -90,13 +90,18 @@ function batchSummary(b) {
   if (b.sending) {
     const state = b.stopped ? '已停止' : b.running ? '发送中' : '本轮结束'
     return state + ' ' + b.completed + ' / ' + b.total + ' · 网页已显示 ' + b.sent +
-      ' · 跳过 ' + b.skip + ' · 待核对 ' + b.failed
+      ' · 跳过 ' + b.skip + ' · 待核对 ' + b.uncertain + ' · 失败 ' + (b.failed-b.uncertain)
   }
-  const prefix = b.running ? '正在检查 ' + (b.completed + 1) + ' / ' + b.total : '已检查 ' + b.completed + ' 位'
+  const prefix = b.running ? '正在检查 ' + (b.completed + 1) + ' / ' + b.total :
+    (b.stopped?'已停止 · ':'')+'已检查 ' + b.completed + ' 位'
   return prefix + ' · 可发送 ' + b.ready + ' · 今日会跳过 ' + b.skip + ' · 失败 ' + b.failed
 }
-function countdown(jobs) {
+function countdown(jobs,missed=false) {
   const dialog = $('countdown')
+  $('countdown-title').textContent=missed?'补发遗漏 · '+jobs.length+' 位':'全部发送一次'
+  $('countdown-info').textContent=missed
+    ? '仅检查下列已到期计划，包含发送前失败的任务。逐一核对今天的聊天记录，已发、结果不明或无法核对时不会发送。不会重启已暂停的计划。'
+    : '将逐一检查所有已保存的单聊，包含暂停的计划。今天已发过、已处理或无法核对记录的不会发送。'
   $('recipients').replaceChildren(...jobs.map(j => {
     const row = element('div','','recipient')
     row.append(element('strong', j.name), element('span',j.uncertain ? '结果待核对，跳过' :
@@ -131,6 +136,25 @@ $('send-all').onclick = handler(async () => {
   notify('正在逐一核对今天的发送记录…')
   notify(batchSummary(await call('sendAllOnce',{day:s.day,confirmed:true})))
 })
+$('send-missed').onclick=handler(async()=>{
+  const s=await call('status')
+  const jobs=s.jobs.filter(j=>j.missed)
+  if (s.busy || s.fault || s.loginHold || !jobs.length || $('countdown').open)
+    return notify('当前没有可补发的遗漏任务。')
+  if (!await countdown(jobs,true)) return notify('已取消补发。')
+  notify('正在复查今天的聊天记录…')
+  notify(batchSummary(await call('sendMissed',{
+    day:s.day,confirmed:true,ids:jobs.map(j=>j.id),revision:s.revision
+  })))
+})
+$('recover-login').onclick=handler(async()=>{
+  const s=await call('status')
+  if (!s.loginHold || s.busy || s.fault) return
+  ask('验证登录并恢复定时？','请先确认已登录原账号。验证通过后，只恢复仍处于启用状态的计划。今天已到期的计划会自动复查，已发过的跳过。','确认恢复',async()=>{
+    await call('recoverLogin',{day:s.day,confirmed:true})
+    notify('登录已验证，已恢复原有定时。')
+  })
+})
 $('stop-batch').onclick = handler(async () => {
   await call('stopBatch')
   notify('已停止后续发送。已进入发送阶段的消息无法撤回。')
@@ -148,12 +172,13 @@ $('pause-all').onclick = handler(async () => {
   const count = await call('pauseAll')
   notify('已暂停 ' + count + ' 项定时计划。')
 })
-function task(j, busy, day, checking, sending) {
+function task(j, busy, day, checking, sending,loginHold) {
   const box = element('article','','job')
   const title = element('div','','row')
   title.append(element('strong', j.name), element('time', j.time))
   const actions = element('div','','actions')
-  const state = j.enabled ? j.next + ' ' + j.time + ' 执行' : j.checked ? '已暂停' : '待试运行'
+  const state = j.enabled ? loginHold?'待登录':j.next+'执行' :
+    j.suspended?'统一暂停':j.missedDay===day?'定时失败':j.checked?'已暂停':'待试运行'
   const toggle = enabled => call('toggle', { id:j.id, enabled })
   title.insertBefore(element('span',state,'state' + (j.enabled ? ' live' : '')),title.lastChild)
   actions.append(
@@ -165,9 +190,10 @@ function task(j, busy, day, checking, sending) {
       ask('开启每日自动发送？', '好友 · ' + j.name + '\n北京时间 · ' + j.time + '\n消息 · ' + j.message +
         '\n' + (j.skip ? '当天自己发过就跳过。' : '即使当天聊过也会发送。') +
         '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启动',() => toggle(true)), busy || !j.checked || j.enabled),
-    button('暂停','plain', () => toggle(false), !j.enabled),
+    button(j.suspended?'保持暂停':!j.enabled && j.missedDay===day?'今天不补发':'暂停','plain',
+      () => toggle(false), !j.enabled && !j.suspended && j.missedDay!==day),
     button(j.uncertain ? '待核对' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
-      'plain', () => sendOnce(j, day), busy || j.today),
+      'plain', () => sendOnce(j, day), busy || j.today || loginHold),
     button('编辑','plain', () => edit(j),busy),
     button('删除','remove', () => ask('删除这项计划？','将停止给「'+j.name+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
   const message = element('p',j.message,'message')
@@ -176,7 +202,11 @@ function task(j, busy, day, checking, sending) {
   const last = j.lastCheck
   if (checking === j.id) box.append(element('p',sending ? '正在检查并发送…' : '正在试运行…','result running'))
   else if (j.uncertain) box.append(element('p','发送结果待核对，今天不会重发。','result failed'))
+  else if (loginHold && j.enabled) box.append(element('p','登录验证通过后，恢复此计划。','result failed'))
+  else if (j.resumedDay===day && j.missed) box.append(element('p','今天的时间已过，可用「补发遗漏」手动处理。','result running'))
   else if (j.retry) box.append(element('p','上次未进入发送阶段。补发会复查今天是否已发。','result failed'))
+  else if (j.lastRun?.day===day && ['sent','skip'].includes(j.lastRun.kind)) box.append(element('p',
+    j.lastRun.kind==='sent'?'今日已发送 · 网页已显示新消息':'今日已跳过 · 已有己方消息','result'))
   else if (last) box.append(element('p',last.day.slice(5) + ' ' + last.time + ' · ' + last.detail,'result ' + last.result))
   box.append(actions)
   return box
@@ -188,10 +218,40 @@ function log(entry) {
   row.append(element('span','','dot'), body)
   return row
 }
+function overview(s) {
+  const p=s.summary
+  const done=p.sent+p.skip+p.legacy
+  $('next').textContent=p.when
+  $('done').textContent=done
+  $('scheduled').textContent=p.total
+  $('completion').max=p.total||1
+  $('completion').value=done
+  $('completion').setAttribute('aria-valuetext',p.total?('共 '+p.total+' 项，已处理 '+done+' 项'):'今天暂无任务')
+  const items=[['sent','已发送'],['skip','跳过'],['waiting','待执行'],['failed','失败'],['uncertain','待核对']]
+  if (p.legacy) items.push(['legacy','旧记录'])
+  $('totals').replaceChildren(...items.map(([key,title])=>{
+    const item=element('div','','stat '+key+(p[key]?'':' zero'))
+    item.append(element('span',title),element('b',p[key]))
+    return item
+  }))
+  const count=s.jobs.filter(j=>j.missed).length
+  $('send-missed').disabled=!count || s.loginHold || s.fault || s.busy
+  $('send-missed').querySelector('span').textContent=count?'补发遗漏（'+count+'）':'补发遗漏'
+  $('send-missed').title='仅补发今日到期且未处理的计划和发送前失败的定时任务'
+  $('login-hold').hidden=!s.loginHold
+  $('recover-login').disabled=s.busy || s.fault
+  $('network').hidden=!s.retryAt || s.loginHold || p.state!=='待联网'
+  $('network').textContent='连接中断，预计 '+s.retryAt+' 重试。恢复联网后会提前检查。'
+  $('backup-warning').hidden=!s.restored && !s.backupIssue
+  $('backup-warning').textContent=s.restored
+    ? '已从备份恢复计划。恢复时已暂停定时，今天不会重发。请核对计划并重新试运行。'
+    : '计划已保存，自动备份未能更新。请检查本机磁盘和目录权限。'
+}
 function render(s) {
-  const stamp = JSON.stringify([s.revision,s.day,s.busy,s.fault,s.batch,s.checking])
+  const stamp = JSON.stringify([s.revision,s.day,s.busy,s.fault,s.batch,s.checking,s.summary,s.retryAt])
   if (stamp === previous) return
   previous = stamp
+  overview(s)
   const date = new Date(s.day + 'T00:00:00Z')
   $('date').textContent = date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'})
   $('clock').textContent = '北京时间  ' + s.time
@@ -205,8 +265,9 @@ function render(s) {
     updateStartup('status')
   }
   $('standby').disabled = s.busy || s.fault
-  $('status').textContent = s.fault ? '已停止' : s.busy ? '处理中' : '本地运行'
-  $('status').classList.toggle('bad',s.fault)
+  $('status').textContent = s.fault ? '已停止' : s.loginHold?'待登录':s.busy ? '处理中' :
+    s.summary.state==='待联网'?'待联网':'本地运行'
+  $('status').classList.toggle('bad',s.fault || s.loginHold || s.summary.state==='待联网')
   $('warning').hidden = !s.fault
   $('warning').textContent = '调度已停止，请检查本地磁盘或配置后重启。'
   $('total').textContent = s.jobs.length
@@ -215,18 +276,17 @@ function render(s) {
   $('batch').hidden = !s.jobs.length
   $('check-all').disabled = s.busy || s.fault
   const sending = !!(s.batch?.running && s.batch.sending)
-  $('send-all').disabled = s.busy || s.fault
+  $('send-all').disabled = s.busy || s.fault || s.loginHold
   $('send-all').hidden = sending
   $('stop-batch').hidden = !sending
   $('stop-batch').disabled = !!s.batch?.stopped
   $('start-all').disabled = s.busy || s.fault || !eligible
-  $('pause-all').disabled = !s.jobs.some(j => j.enabled)
+  $('pause-all').disabled = !s.jobs.some(j => j.enabled || j.missedDay===s.day)
   $('progress').textContent = s.batch ? batchSummary(s.batch) :
     '共 ' + s.jobs.length + ' 位 · 可启动 ' + eligible + ' 位 · 待检查 ' + s.jobs.filter(j => !j.checked).length + ' 位'
-  $('done').textContent = s.jobs.filter(j => j.today).length
   $('empty').hidden = !!s.jobs.length
   $('nolog').hidden = !!s.logs.length
-  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking,sending)))
+  $('jobs').replaceChildren(...s.jobs.map(j => task(j,s.busy || s.fault,s.day,s.checking,sending,s.loginHold)))
   $('logs').replaceChildren(...s.logs.map(log))
 }
 async function showUpdate(action) {

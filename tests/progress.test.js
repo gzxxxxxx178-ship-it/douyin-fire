@@ -62,12 +62,15 @@ test('失败、登录过期、网络中断、结果待核对均不误报成功�
   assert.equal(progress(app).failed,1)
   app.chat.process=async()=> 'ready'
   await app.action('check',job)
-  assert.equal(progress(app).state,'有失败')
+  assert.equal(progress(app).state,'需登录')
+  app.chat.verifyLogin=async ids=>assert.deepEqual(ids,[job.id])
+  await app.action('recoverLogin',{day,confirmed:true})
+  assert.equal(progress(app).state,'待执行')
   app.chat.process=async (j,d,c,reserve)=>{reserve();return 'sent'}
   await app.action('once',{...job,confirmed:true,day})
   assert.equal(progress(app).sent,1)
   assert.equal(progress(app).failed,0)
-  assert.equal(progress(app).color,'gray')
+  assert.equal(progress(app).color,'green')
   const unknown=setup()
   unknown.chat.process=async (j,d,c,reserve)=>{reserve(); throw Error()}
   await unknown.tick()

@@ -13,6 +13,9 @@ playwright-report/
 Shihuo/
 Edge/
 state.json
+state.json.*
+backups/
+updates.json
 runtime/
 /Shihuo.exe
 /Shihuo-Standby.exe
