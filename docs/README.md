@@ -30,6 +30,10 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 ## 内存测量
 
+在含 v0.4.0 历史的 Git 源码目录中运行 `pwsh -NoProfile -File scripts/measure-tray.ps1 -Rounds 7`。脚本从原版提交和当前源码分别编译托盘，使用相同的测试入口自动退出。每轮两版交替先后启动，使用隔离目录、相同的未来计划和更新缓存。等待 4 秒后以 400 毫秒间隔采样 5 次，比较托盘和 Node.js 合计私有内存、工作集的中位数。此测试只测空闲待机，不能用于估算浏览器运行中的峰值。
+
+用 `node --test tests/progress.test.js` 验证跨日更新、异常优先级和旧版记录兼容。用 `tests/tray.ps1` 验证真实通知区域图标、中文摘要、进程恢复后重新读取统计，以及四种火焰图标像素的差异。
+
 ```powershell
 node scripts/measure.js
 node scripts/demo.js

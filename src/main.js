@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { runDesktop } from './desktop.js'
 import { updates } from './updates.js'
+import { reporter } from './progress.js'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Douyin } from './chat.js'
@@ -40,7 +41,7 @@ async function browser(dir, headless, configure) {
   }
 }
 
-export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater} = {}) {
+export async function start(dir, {headless = false, configure, schedule = true, allowStandby = false, startup, alert, updater, report} = {}) {
   mkdirSync(dir, {recursive:true})
   const store = storage(dir)
   const context = await browser(dir,headless,configure)
@@ -51,6 +52,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     let pending = false
     // Coalesce a state transition and its log into one invalidation.
     const changed = () => {
+      publish()
       if (pending || standby || panel.isClosed()) return
       pending = true
       setImmediate(() => {
@@ -61,6 +63,8 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       })
     }
     const service = new Scheduler(store, new Douyin(context), Date.now, changed, alert)
+    const publish=reporter(service,report)
+    publish()
     // Finish persisting the last result before another scheduler reads the file.
     const operations=new Set()
     function track(promise) {
@@ -115,7 +119,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
     await panel.goto(home)
     await panel.bringToFront()
     if (schedule) timer = setInterval(() => {
-      track(service.tick()).catch(() => { service.fault = true; changed() })
+      track(service.tick()).catch(() => { service.fault = true; changed() }).finally(publish)
     }, 10000)
     panel.on('close', () => {
       service.closing=true
@@ -130,7 +134,7 @@ export async function start(dir, {headless = false, configure, schedule = true, 
 }
 
 // Standby never opens the panel. The browser only exists while due jobs run.
-export async function standbyLoop(dir, signal, {configure, now = Date.now, wait, alert} = {}) {
+export async function standbyLoop(dir, signal, {configure, now = Date.now, wait, alert, report} = {}) {
   const {setTimeout:delay} = await import('node:timers/promises')
   const sleep = wait ?? (ms => delay(ms, undefined, {signal}).catch(err=>{
     if (err.name !== 'AbortError') throw err
@@ -140,8 +144,10 @@ export async function standbyLoop(dir, signal, {configure, now = Date.now, wait,
     context ??= await browser(dir,true,configure)
     return new Douyin(context).process(...args)
   }}
-  const service = new Scheduler(storage(dir),chat,now,undefined,alert)
+  const service = new Scheduler(storage(dir),chat,now,()=>publish(),alert)
+  const publish=reporter(service,report)
   while (!signal.aborted) {
+    publish()
     try {
       while (!signal.aborted && await service.tick()) {
         // Reuse one browser for simultaneous tasks. Each job has a fresh tab.
@@ -161,9 +167,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const alert=kind=>console.log('alert:'+kind)
     const updater=updates(dir,alert)
-    await runDesktop(dir, {start:(dir,opts)=>start(dir,{...opts,startup:loginStartup,alert,updater}),
+    const report=process.argv.includes('--tray') ? line=>console.log(line) : undefined
+    await runDesktop(dir, {start:(dir,opts)=>start(dir,{...opts,startup:loginStartup,alert,updater,report}),
       updater,alert,
-      standbyLoop,standby:process.argv.includes('--standby'),
+      standbyLoop:(dir,signal,opts)=>standbyLoop(dir,signal,{...opts,report}),
+      standby:process.argv.includes('--standby'),
       trayInput:process.argv.includes('--tray') ? process.stdin : undefined})
   } catch {
     console.error('启动或运行失败。请检查 Edge 安装、是否已有实例和配置目录。',dir)

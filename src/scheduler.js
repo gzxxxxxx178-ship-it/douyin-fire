@@ -194,7 +194,8 @@ export class Scheduler {
         this.persist(s => {
           s.jobs = s.jobs.filter(j => j.id !== job.id)
           s.jobs.push({ ...job, enabled: false, start: '', checked: false,
-            retryDay:existing?.retryDay, pendingDay:existing?.pendingDay, seenSent:existing?.seenSent })
+            retryDay:existing?.retryDay, pendingDay:existing?.pendingDay, seenSent:existing?.seenSent,
+            lastRun:existing?.lastRun, loginRequired:existing?.loginRequired })
           s.jobs.sort((a,b) => a.time.localeCompare(b.time))
         })
         this.binding = null
@@ -238,10 +239,11 @@ export class Scheduler {
       requireThat(!paused(), '计划已暂停。')
       requireThat(!locked && !check && clock(this.now()).day === day &&
         this.data.days[job.id] !== day, '日期变化或今日已处理，停止发送。')
+      this.sendingId = job.id
       this.log(job, '已锁定今日任务，若执行中断请手动核对。', 'pending', true)
       locked = true
     }
-    let detail, kind, skipped = false
+    let detail, kind, skipped = false, loginRequired = false
     try {
       const result = await this.chat.process(job, day, check, reserve)
       skipped = result === 'skip'
@@ -266,15 +268,19 @@ export class Scheduler {
       detail = (check ? '试运行失败。' : '') + (e instanceof Notice ? e.message : '无法确认网页状态，请检查登录和网络。')
       if (manual) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 未进入发送阶段。'
       else if (!check) detail += locked ? ' 今日不再发送，请核对聊天记录。' : ' 发送前失败，计划已暂停。排查后可手动补发。'
-      if (e instanceof LoginRequired) this.alert('login')
+      loginRequired = e instanceof LoginRequired
+      if (loginRequired) this.alert('login')
       else if (!check) this.alert(locked ? 'uncertain' : 'failed')
-    }
+    } finally { this.sendingId = null }
     if (paused()) return { kind:'paused', detail:'计划已暂停。' }
     if (manual) detail = (bulk ? '全部发送一次 · ' : '发送一次 · ') + detail
     const markDay = mode === 'scheduled' && skipped && !locked && day === clock(this.now()).day
     this.log(job, detail, kind, markDay, s => {
       const entry = s.jobs.find(j => j.id === job.id)
+      if (loginRequired) entry.loginRequired = true
+      else if (kind !== 'error') delete entry.loginRequired
       if (!check) {
+        entry.lastRun = {day,kind}
         if (kind === 'error' && !locked) entry.retryDay = day
         else delete entry.retryDay
         if (kind !== 'error') delete entry.pendingDay

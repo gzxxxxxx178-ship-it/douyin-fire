@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("拾火")]
 [assembly: System.Reflection.AssemblyProduct("拾火")]
-[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
 
 internal sealed class Tray : ApplicationContext
 {
@@ -25,24 +25,25 @@ internal sealed class Tray : ApplicationContext
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly Control dispatch = new Control();
     readonly ToolStripItem status;
+    string summary = "", color = "orange";
     bool stopping, disposed;
 
     [DllImport("user32.dll")]
     static extern bool DestroyIcon(IntPtr handle);
 
-    static Icon MakeIcon()
+    static Icon MakeIcon(Color tint)
     {
         using (var bitmap = new Bitmap(32,32))
         using (var g = Graphics.FromImage(bitmap))
         using (var path = new GraphicsPath())
-        using (var orange = new SolidBrush(Color.FromArgb(255,95,43)))
+        using (var brush = new SolidBrush(tint))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             path.AddBezier(12,1,26,8,19,14,26,9);
             path.AddBezier(26,9,36,24,24,31,16,31);
             path.AddBezier(16,31,5,31,0,21,7,11);
             path.AddBezier(7,11,10,21,16,10,12,1);
-            g.FillPath(orange,path);
+            g.FillPath(brush,path);
             g.FillEllipse(Brushes.LemonChiffon,11,18,10,12);
             IntPtr handle = bitmap.GetHicon();
             try { using (var borrowed = Icon.FromHandle(handle)) return (Icon)borrowed.Clone(); }
@@ -62,7 +63,7 @@ internal sealed class Tray : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出并停止调度",null,delegate { Send("exit"); });
         icon.ContextMenuStrip = menu;
-        icon.Icon = MakeIcon();
+        icon.Icon = MakeIcon(Color.FromArgb(255,120,24));
         Notify=delegate(string text,ToolTipIcon level) { icon.ShowBalloonTip(6000,"拾火 · 续火助手",text,level); };
         icon.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
             if (e.Button == MouseButtons.Left) Send("wake");
@@ -111,14 +112,44 @@ internal sealed class Tray : ApplicationContext
         catch (Exception) { /* Notifications can be unavailable during sign-out. */ }
     }
 
+    void UpdateTip()
+    {
+        string tip = status.Text + (summary.Length==0 ? "" : "\n"+summary);
+        if (tip.Length<=63 && icon.Text!=tip) icon.Text=tip;
+    }
+
+    void PaintFlame(string name)
+    {
+        if (color==name) return;
+        Color tint;
+        switch (name) {
+            case "orange": tint=Color.FromArgb(255,120,24); break;
+            case "green": tint=Color.FromArgb(13,173,105); break;
+            case "red": tint=Color.FromArgb(229,33,61); break;
+            case "gray": tint=Color.FromArgb(138,145,157); break;
+            default: return;
+        }
+        var previous=icon.Icon;
+        icon.Icon=MakeIcon(tint);
+        color=name;
+        previous.Dispose();
+    }
+
     void Receive(string line)
     {
         if (line == "panel" || line == "standby") {
-            status.Text = icon.Text = line == "panel" ? "拾火 · 管理页已打开" : "拾火 · 省内存待机";
+            status.Text = line == "panel" ? "拾火 · 管理页已打开" : "拾火 · 省内存待机";
+            UpdateTip();
             icon.Visible = true;
             Record(line);
             if (!ready && failures>0) Alert("recovered");
             ready=true;
+        } else if (line.StartsWith("stats:",StringComparison.Ordinal)) {
+            string[] fields=line.Split(new char[]{':'},3);
+            if (fields.Length!=3 || fields[2].Length>51) return;
+            summary=fields[2].Replace('|','\n');
+            PaintFlame(fields[1]);
+            UpdateTip();
         } else if (line=="panel-closed") Record("panel-closed");
         else if (line.StartsWith("alert:",StringComparison.Ordinal)) Alert(line.Substring(6));
     }
@@ -135,6 +166,8 @@ internal sealed class Tray : ApplicationContext
             return;
         }
         icon.Visible=true;
+        summary="";
+        PaintFlame("red");
         status.Text=icon.Text="拾火 · 正在恢复调度";
         retry.Interval=delays[failures++];
         retry.Start();
@@ -157,6 +190,7 @@ internal sealed class Tray : ApplicationContext
         child.StartInfo = new ProcessStartInfo {
             FileName = File.Exists(bundled) ? bundled : "node.exe",
             WorkingDirectory = root,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
             Arguments = "src/main.js --tray" + (standby ? " --standby" : ""),
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true

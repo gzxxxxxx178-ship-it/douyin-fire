@@ -1,0 +1,101 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {Scheduler,LoginRequired,NetworkUnavailable} from '../src/scheduler.js'
+import {progress,reporter,trayLine} from '../src/progress.js'
+import {standbyLoop} from '../src/main.js'
+import {storage} from '../src/scheduler.js'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+const day='2000-05-03', now=Date.parse(day+'T12:00:00+08:00')
+const job={id:'0:1:1:2',name:'模拟昵称',message:'模拟问候',skip:true,time:'10:00',
+  start:day,checked:true,enabled:true}
+function setup(jobs=[job],days={}) {
+  let state={jobs,days,logs:[]}
+  const store={load:()=>state,write:v=>{state=v}}
+  return new Scheduler(store,{},()=>now)
+}
+test('托盘按会话统计，重复批量操作、试运行和日志截断不增加次数，重启与跨日正确',async()=>{
+  const other={...job,id:'0:1:1:3',time:'11:00'}
+  const app=setup([job,other])
+  const lines=[]
+  app.changed=reporter(app,line=>lines.push(line))
+  app.changed()
+  app.changed()
+  assert.equal(lines.length,1)
+  assert.equal(progress(app).color,'orange')
+  app.chat.process=async (j,d,check,reserve)=>{
+    if (j.id===other.id) return 'skip'
+    reserve()
+    assert.equal(progress(app).uncertain,0)
+    return 'sent'
+  }
+  await app.action('check',{id:other.id})
+  assert.equal(progress(app).skip,0)
+  await app.tick()
+  await app.tick()
+  await app.action('sendAllOnce',{day,confirmed:true})
+  app.persist(s=>{s.logs=[]})
+  const reboot=new Scheduler(app.store,{},()=>now)
+  assert.deepEqual(progress(reboot),{color:'green',state:'已完成',total:2,sent:1,skip:1,
+    failed:0,uncertain:0,waiting:0,legacy:0,when:'明日10:00'})
+  for(const line of lines) assert.doesNotMatch(line,/模拟|0:1:1:/)
+  reboot.now=()=>now+12*3600000
+  assert.equal(progress(reboot).waiting,2)
+  assert.equal(progress(reboot).when,'10:00')
+  await reboot.action('pauseAll')
+  assert.equal(progress(reboot).color,'gray')
+  await reboot.action('startAll')
+  assert.equal(progress(reboot).color,'orange')
+})
+test('失败、登录过期、网络中断、结果待核对均不误报成功，补发恢复',async()=>{
+  const app=setup()
+  app.chat.process=async()=>{throw new NetworkUnavailable()}
+  await app.tick()
+  assert.equal(progress(app).state,'待联网')
+  app.now=()=>now+60000
+  app.chat.process=async()=>{throw new LoginRequired()}
+  await app.tick()
+  assert.equal(progress(app).color,'red')
+  assert.equal(progress(app).state,'需登录')
+  assert.equal(progress(app).failed,1)
+  app.chat.process=async()=> 'ready'
+  await app.action('check',job)
+  assert.equal(progress(app).state,'有失败')
+  app.chat.process=async (j,d,c,reserve)=>{reserve();return 'sent'}
+  await app.action('once',{...job,confirmed:true,day})
+  assert.equal(progress(app).sent,1)
+  assert.equal(progress(app).failed,0)
+  assert.equal(progress(app).color,'gray')
+  const unknown=setup()
+  unknown.chat.process=async (j,d,c,reserve)=>{reserve(); throw Error()}
+  await unknown.tick()
+  assert.equal(progress(unknown).uncertain,1)
+  assert.equal(progress(unknown).sent,0)
+  assert.equal(progress(unknown).color,'red')
+  assert.equal(progress(setup([job],{[job.id]:day})).legacy,1)
+  assert.equal(progress(setup([])).color,'gray')
+})
+test('大列表提示不超出原生托盘限制，次日才启用不误计今日完成',()=>{
+  const app=setup(Array.from({length:1200},(_,i)=>({...job,id:'0:1:1:'+i,time:'21:00'})))
+  const summary=trayLine(app).split(':').slice(2).join(':')
+  assert.ok(('拾火 · 管理页已打开\n'+summary).length<=63)
+  assert.match(summary,/1200/)
+  const tomorrow=progress(setup([{...job,start:'2000-05-04'}]))
+  assert.equal(tomorrow.color,'orange')
+  assert.equal(tomorrow.total,0)
+  assert.equal(tomorrow.when,'明日10:00')
+})
+test('待机跨北京时间午夜只推送变化的统计，不唤起浏览器',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'shihuo-progress-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  storage(dir).write({jobs:[{...job,lastRun:{day,kind:'sent'}}],days:{[job.id]:day},logs:[]})
+  let time=now+12*3600000-120000
+  const lines=[], ctrl=new AbortController()
+  await standbyLoop(dir,ctrl.signal,{now:()=>time,report:l=>lines.push(l),configure:assert.fail,
+    wait:async ms=>{time+=ms;if(time>now+12*3600000) ctrl.abort()}})
+  assert.equal(lines.length,2)
+  assert.match(lines[0],/^stats:green:.*已发送 1/)
+  assert.match(lines[1],/^stats:orange:.*待执行 1.*10:00/)
+})

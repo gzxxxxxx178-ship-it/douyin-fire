@@ -54,7 +54,7 @@ try {
   Write-Output 'Login startup tests passed. Standby target, path change, disable and conflict handling verified.'
   $type = $assembly.GetType('Tray',$true)
   $cacheDir=New-Item -ItemType Directory -Path (Join-Path $profileDir 'Shihuo')
-  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.4.0'} | ConvertTo-Json |
+  @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();version='0.5.0'} | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $cacheDir.FullName 'updates.json')
   $tray = [Activator]::CreateInstance($type)
   $nativeNotify=$tray.Notify
@@ -62,7 +62,9 @@ try {
   $tray.Notify=[Action[string,System.Windows.Forms.ToolTipIcon]]{param($text,$level) $script:notifications.Add($text)}
   $child = $type.GetField('node','NonPublic,Instance').GetValue($tray)
   $icon = $type.GetField('icon','NonPublic,Instance').GetValue($tray)
-  Wait-TrayState { $icon.Visible }
+  Wait-TrayState { $icon.Visible -and $icon.Text.Contains('今日任务 0') }
+  $colorField=$type.GetField('color','NonPublic,Instance')
+  if($colorField.GetValue($tray) -ne 'gray' -or !$icon.Text.Contains('无计划')){throw 'Empty tray should be gray'}
   if (!$icon.Text.Contains('待机') -or !$child.StartInfo.CreateNoWindow -or $child.MainWindowHandle -ne 0) {
     throw 'Unexpected window or standby status'
   }
@@ -72,16 +74,35 @@ try {
   if ($child.HasExited -or !$icon.Text.Contains('待机')) { throw 'Duplicate interrupted standby' }
   $worker=$type.GetField('node','NonPublic,Instance')
   $oldId=$child.Id
+  $day=[DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd')
+  $jobs=foreach ($n in 1,2) {
+    $result=if($n -eq 1){'sent'}else{'skip'}
+    @{id="0:1:10:$n"; name="example-$n"; message='example'; skip=$true; checked=$true; enabled=$true
+      start='2099-01-01';time='09:30';lastRun=@{day=$day;kind=$result}}
+  }
+  @{jobs=$jobs;logs=@();days=@{'0:1:10:1'=$day;'0:1:10:2'=$day}} | ConvertTo-Json -Depth 6 |
+    Set-Content -LiteralPath (Join-Path $cacheDir.FullName 'state.json')
   $child.Kill()
   Wait-TrayState {
     $replacement=$worker.GetValue($tray)
     $replacement -and $replacement.Id -ne $oldId -and $icon.Text.Contains('待机')
   }
   $child=$worker.GetValue($tray)
+  Wait-TrayState { $icon.Text.Contains('已发送 1') -and $icon.Text.Contains('跳过 1') }
+  if($colorField.GetValue($tray) -ne 'green' -or $icon.Text.Contains('example')){throw 'Wrong recovered status or personal details'}
   if ($child.HasExited -or $child.MainWindowHandle -ne 0) { throw 'Worker failed to recover' }
   $alerts=$type.GetField('alerts','NonPublic,Instance').GetValue($tray)
   if (!$alerts.ContainsKey('recovered')) { throw 'Recovery notification missing' }
   $receive=$type.GetMethod('Receive',[Reflection.BindingFlags]'NonPublic,Instance')
+  $tints=@{}
+  foreach ($tone in 'green','red','gray','orange') {
+    $receive.Invoke($tray,[object[]]@("stats:${tone}:今日任务 6|已发送 2  跳过 1|失败 1  待执行 2|下次 21:30"))
+    if($colorField.GetValue($tray) -ne $tone -or !$icon.Text.Contains("下次 21:30") -or $icon.Text.Length -gt 63){throw 'Bad tray summary'}
+    $bitmap=$icon.Icon.ToBitmap()
+    try {$tints[$bitmap.GetPixel(9,18).ToArgb()]=$tone}finally{$bitmap.Dispose()}
+  }
+  if($tints.Count -ne 4){throw 'Flame colors did not change'}
+  Write-Output 'Verified multiline tray summary, next time and four distinct icon colors.'
   foreach($kind in 'login','failed','uncertain','update') {
     $receive.Invoke($tray,[object[]]@("alert:$kind"))
     if (!$alerts.ContainsKey($kind)) { throw "Missing notification $kind" }
@@ -94,7 +115,7 @@ try {
   if ($InteractiveCheck) {
     $nativeNotify.Invoke('隔离测试通知，未向好友发送消息。',[System.Windows.Forms.ToolTipIcon]::Info)
     $icon.ContextMenuStrip.Items[1].PerformClick()
-    Wait-TrayState { $icon.Text.Contains('管理页已打开') }
+    Wait-TrayState { $icon.Text.Contains('管理页已打开') -and $icon.Text.Contains('已完成') }
     $edge=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$child.Id+" AND Name='msedge.exe'") |
       Where-Object {$_.CommandLine.Contains($profileDir)})
     if($edge.Count -ne 1){throw 'Expected one isolated Edge parent'}
