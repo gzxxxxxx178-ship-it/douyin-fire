@@ -13,6 +13,8 @@ StateDirectory=shihuo
 StateDirectoryMode=0700
 WorkingDirectory=/opt/shihuo/current
 Environment=HOME=/var/lib/shihuo
+Environment=XDG_CONFIG_HOME=/var/lib/shihuo/.config
+Environment=XDG_CACHE_HOME=/var/lib/shihuo/.cache
 Environment=SHIHUO_DATA=/var/lib/shihuo
 Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/shihuo/browsers
 EnvironmentFile=-/etc/default/shihuo

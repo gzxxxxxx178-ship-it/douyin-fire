@@ -108,7 +108,7 @@ test('定时单轮复用、错误身份拦截、重启保留锁和密钥',async 
 })
 test('手机管理页模拟扫码、身份核对、好友选择和试运行，关闭即释放',{timeout:80000},async t=>{
   const f=await fixture(t)
-  const browser=await chromium.launch({headless:true,chromiumSandbox:true,channel:process.platform==='win32'?'msedge':'chromium'})
+  const browser=await chromium.launch({headless:true,chromiumSandbox:true,channel:process.platform==='win32'?'msedge':undefined})
   try{
     const p=await browser.newPage({httpCredentials:{username:'admin',password:f.key},viewport:{width:360,height:760}})
     p.setDefaultTimeout(14000)

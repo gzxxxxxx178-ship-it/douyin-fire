@@ -4,7 +4,7 @@
 
 ## 安装
 
-先运行 `uname -m`、`free -h`、`df -h /`，检查架构、可用内存和剩余空间。建议至少留出 3 GiB 磁盘用于安装和缓存。1 GiB 是紧张配置，已有其他服务时先核对空闲资源。安装过程需联网下载 Node、锁定的依赖、字体、Chromium 和系统库。不要把 Windows 数据目录上传到服务器。
+先运行 `uname -m`、`free -h`、`df -h /`，检查架构、可用内存和剩余空间。建议至少留出 3 GiB 磁盘用于安装和缓存。1 GiB 是紧张配置，已有其他服务时先核对空闲资源。安装过程需联网下载 Node、锁定的依赖、字体、Chromium Headless Shell 和系统库。不要把 Windows 数据目录上传到服务器。
 
 从 [发布页](https://github.com/gzxxxxxx178-ship-it/douyin-fire/releases/tag/v0.10.0) 下载 Linux 安装包，或在服务器上运行下面的命令。比对 SHA-256 与发布页后再解压安装。
 

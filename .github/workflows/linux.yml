@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Build and install clean server archive
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo cp -R tests /opt/shihuo/current/tests
           sudo systemd-run --unit=shihuo-test --wait --pipe --collect \
-            -p User=shihuo -p Group=shihuo -p WorkingDirectory=/opt/shihuo/current \
+            -p ReadWritePaths=/var/lib/shihuo -p User=shihuo -p Group=shihuo -p WorkingDirectory=/opt/shihuo/current \
             -p CPUQuota=100% -p MemoryHigh=600M -p MemoryMax=760M -p TasksMax=256 \
             -p NoNewPrivileges=true -p PrivateTmp=true -p ProtectSystem=strict -p ProtectHome=true \
             --setenv=HOME=/var/lib/shihuo --setenv=PLAYWRIGHT_BROWSERS_PATH=/opt/shihuo/browsers \

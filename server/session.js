@@ -51,7 +51,7 @@ export class Traffic {
 export async function launch(dir){
   const {chromium}=await import('playwright-core')
   return chromium.launchPersistentContext(join(dir,'Chromium'),{
-    channel:process.platform==='win32'?'msedge':'chromium',headless:true,chromiumSandbox:true,
+    channel:process.platform==='win32'?'msedge':undefined,headless:true,chromiumSandbox:true,
     timezoneId:'Asia/Shanghai',locale:'zh-CN',viewport:{width:1024,height:720},
     serviceWorkers:'block',acceptDownloads:false,
     args:['--disk-cache-size=67108864','--media-cache-size=1048576','--renderer-process-limit=2',

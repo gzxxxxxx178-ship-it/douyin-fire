@@ -41,9 +41,10 @@ if [[ ! -e $base/.deps-1260 ]]; then
   node node_modules/playwright-core/cli.js install-deps chromium
   touch "$base/.deps-1260"
 fi
-node node_modules/playwright-core/cli.js install chromium --no-shell
+node node_modules/playwright-core/cli.js install chromium --only-shell
 chmod -R a+rX "$base/browsers" "$next"
-runuser -u shihuo -- env HOME="$data" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" "$base/node/bin/node" server/smoke.js
+install -d -m 700 -o shihuo -g shihuo "$data/.config" "$data/.cache"
+runuser -u shihuo -- env -i PATH="$PATH" HOME="$data" XDG_CONFIG_HOME="$data/.config" XDG_CACHE_HOME="$data/.cache" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" "$base/node/bin/node" server/smoke.js
 previous=$(readlink "$base/current" || true)
 activate(){
   ln -sfn "$1" "$base/switch"
