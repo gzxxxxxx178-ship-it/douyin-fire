@@ -1,3 +1,7 @@
+**[⬇ 直接下载最新版便携包（Windows x64 · ZIP）](https://github.com/gzxxxxxx178-ship-it/douyin-fire/releases/latest/download/Shihuo-win-x64.zip)**　·　[更新说明与校验值](https://github.com/gzxxxxxx178-ship-it/douyin-fire/releases/latest)
+
+完整解压后双击 `Shihuo.exe`，无需另装 Node.js。
+
 # 拾火 · 抖音续火助手
 
 拾火是 Windows 上的抖音单聊定时助手。你可以为每位好友设置不同的时间和问候，先批量试运行，再按计划发送或临时发一次。**全部发送一次** 会自动跳过今天自己已经发过消息的好友。
@@ -26,9 +30,9 @@
 
 请在 Windows x64 上使用，电脑需要 Microsoft Edge 和 .NET Framework 4.x。
 
+- **使用便携版**　点击本页顶部的下载链接，将 `Shihuo-win-x64.zip` 完整解压。首次使用打开 **Shihuo.exe**，配置好计划后也可用 **Shihuo-Standby.exe** 直接待机。[自行打包](docs/README.md#便携版)
 - **从 GitHub 下载源码**　选择 **Code → Download ZIP**，完整解压。源码包里没有 EXE。安装 Node.js 24 后，双击 **启动拾火.cmd**，首次运行会安装依赖并生成上面的两个启动器。以后直接双击 EXE 即可。
-- **已有便携包**　将 `Shihuo-win-x64.zip` 完整解压，双击 **Shihuo.exe**。便携包自带 Node.js。[自行打包](docs/README.md#便携版)
-- **用 Git 获取源码**　安装 Git 和 Node.js 24，使用有仓库访问权限的账号在 PowerShell 中执行以下命令。
+- **用 Git 获取源码**　安装 Git 和 Node.js 24 后，在 PowerShell 中执行以下命令。
 
 ```powershell
 git clone https://github.com/gzxxxxxx178-ship-it/douyin-fire.git
