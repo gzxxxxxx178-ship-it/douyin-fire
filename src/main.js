@@ -25,7 +25,10 @@ async function browser(dir, headless, configure) {
   const { chromium } = await import('playwright-core')
   const context = await chromium.launchPersistentContext(join(dir,'Edge'), {
     channel:'msedge', headless, chromiumSandbox:true, viewport:null, timezoneId:'Asia/Shanghai',
-    args:['--window-size=1180,880','--no-first-run'], serviceWorkers:'block'
+    // Keep this dedicated Edge instance from registering individual tabs with
+    // Windows. Closing a persistent context can leave stale Alt+Tab entries.
+    args:['--window-size=1180,880','--no-first-run','--disable-features=msWindowTabManagerPublic'],
+    serviceWorkers:'block'
   })
   try {
     if (configure) await configure(context)

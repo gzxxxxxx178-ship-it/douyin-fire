@@ -19,6 +19,22 @@ function fixture(t,jobs=[]) {
   t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200}))
   return dir
 }
+test('拾火专用 Edge 启动时禁用 Windows 标签页集成，关闭额外标签后仍可待机',async t=>{
+  const dir=fixture(t)
+  const {context,panel,closed}=await start(dir,{headless:true,schedule:false,allowStandby:true})
+  try {
+    const tab=await context.newPage()
+    await tab.goto('edge://version',{waitUntil:'domcontentloaded'})
+    const command=await tab.locator('#command_line').innerText()
+    const disabled=[...command.matchAll(/--disable-features=([^\s"]+)/g)].flatMap(m=>m[1].split(','))
+    assert.ok(disabled.includes('msWindowTabManagerPublic'))
+    await tab.close()
+    await panel.locator('#standby').click()
+    await panel.locator('#yes').click()
+    assert.equal(await closed,true)
+    assert.equal(context.pages().length,0)
+  } finally { await context.close() }
+})
 test('待机没有到期任务时不启动浏览器，按分钟唤醒',async t=>{
   const dir=fixture(t,[{...job,enabled:false}])
   const controller=new AbortController()

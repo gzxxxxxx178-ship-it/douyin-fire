@@ -18,6 +18,10 @@ pwsh -NoProfile -STA -File tests/tray.ps1
 
 正式使用时打开 `Shihuo.exe` 或 `Shihuo-Standby.exe`。开发调试仍可用 `npm start` 或 `node src/main.js --standby`，这两个命令会保留终端。以上入口都会读取本机计划，可能触发当天到期的真实任务。不要用正式入口做回归。
 
+## 验证 Alt+Tab
+
+运行 `node --test tests/standby.test.js` 检查拾火专用 Edge 的启动参数和待机关闭流程。无头测试无法验证 Windows 的实际卡片。复测时在原本就显示标签页的 Windows 环境使用两个临时配置目录。用不带拾火参数的 Edge 打开三个有不同标题的本地标签页，确认 Alt+Tab 可逐个切换。另用 `start(dir,{schedule:false,allowStandby:true})` 启动管理页，再用返回的 `context.newPage()` 添加三个不同标题的模拟页。检查拾火只占一张卡片，普通 Edge 标签页仍可切换。点击省内存待机并确认，检查拾火卡片全部消失。重复两次，结束后清理临时目录。
+
 ## 内存测量
 
 ```powershell
