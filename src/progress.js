@@ -1,4 +1,4 @@
-import {clock} from './scheduler.js'
+import {clock} from './domain.js'
 
 // One outcome per saved plan. A trial, a batch duplicate or a truncated log
 // must never turn a previous send into another send or a new skip.
@@ -23,6 +23,7 @@ export function progress(service, rows) {
     let outcome=''
     if (service.sendingId===j.id) outcome='waiting'
     else if (locked && j.pendingDay===day) outcome='uncertain'
+    else if (locked && j.importedDay===day) outcome=''
     else if (locked) outcome=result==='sent' || result==='skip' ? result : 'legacy'
     else if (result==='error' || j.retryDay===day) outcome='failed'
     else if (due) outcome='waiting'

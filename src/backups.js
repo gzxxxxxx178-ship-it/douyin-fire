@@ -76,7 +76,7 @@ export function planStorage(dir,validate,today) {
           // Prefer the surviving evidence of an attempt to an unlocked retry.
           const day=today()
           for(const j of state.jobs) {
-            if(j.pendingDay===day || (j.lastRun?.day===day && j.lastRun.kind==='sent'))
+            if(j.importedDay===day || j.pendingDay===day || (j.lastRun?.day===day && j.lastRun.kind==='sent'))
               state.days[j.id]=day
           }
           snapshot(state)

@@ -1,4 +1,4 @@
-import { LoginRequired, NetworkUnavailable, Notice, requireThat } from './scheduler.js'
+import { LoginRequired, NetworkUnavailable, Notice, requireThat } from './domain.js'
 
 export const CHAT = 'https://www.douyin.com/chat'
 

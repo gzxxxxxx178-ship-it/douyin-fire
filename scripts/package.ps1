@@ -12,11 +12,11 @@ Copy-Item -LiteralPath $node,$license -Destination "$root/runtime"
 Copy-Item -LiteralPath 'node_modules/playwright-core' -Destination "$root/node_modules" -Recurse
 # Keep exports, profiles and ad-hoc screenshots out even in a non-Git checkout.
 $files=@{
-  ui='app.js','fire.svg','index.html','style.css'
-  src='backups.js','chat.js','desktop.js','main.js','progress.js','scheduler.js','updates.js'
-  docs='README.md','panel.png','roadmap.md'
+  ui='app.js','management.js','theme.js','fire.svg','index.html','style.css'
+  src='backups.js','domain.js','plans.js','batch.js','execution.js','recovery.js','history.js','migration.js','chat.js','desktop.js','main.js','progress.js','scheduler.js','updates.js'
+  docs='README.md','panel.png','dark.png','roadmap.md'
   design='architecture.md'
-  tests='chat.html','progress.test.js','recovery-ui.test.js','resilience.test.js','scheduler.test.js','standby.test.js','tray.ps1','ui.test.js','updates.test.js','watchdog.ps1'
+  tests='chat.html','management.test.js','progress.test.js','recovery-ui.test.js','resilience.test.js','scheduler.test.js','standby.test.js','tray.ps1','ui.test.js','updates.test.js','watchdog.ps1'
   scripts='LoginStartup.cs','Tray.cs','build-tray.cmd','demo.js','measure-tray.ps1','measure.js','package.ps1','smoke.js','start.cmd'
 }
 foreach($folder in $files.Keys) {

@@ -1,3 +1,4 @@
+import { exportPlans } from './migration.js'
 import { mkdirSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -10,7 +11,7 @@ import { Douyin } from './chat.js'
 import { Notice, Scheduler, storage } from './scheduler.js'
 
 const home = 'https://shihuo.invalid/'
-const assets = new Map([['', 'index.html'], ['style.css','style.css'], ['app.js','app.js'], ['fire.svg','fire.svg']])
+const assets = new Map([['', 'index.html'], ['style.css','style.css'], ['app.js','app.js'], ['fire.svg','fire.svg'],['management.js','management.js'],['theme.js','theme.js']])
 const launcher = fileURLToPath(new URL('../Shihuo.exe',import.meta.url))
 
 export async function loginStartup(action) {
@@ -92,6 +93,19 @@ export async function start(dir, {headless = false, configure, schedule = true, 
       if (op==='updates' && updater) {
         return {value:await (input==='check' ? updater.check(true) : updater.status())}
       }
+      if (op==='exportPlans') {
+        try { return {value:exportPlans(dir,service.data)} }
+        catch (error) { return {error:error instanceof Notice ? error.message : '无法导出计划。'} }
+      }
+      if (op==='showExports') {
+        try {
+          await promisify(execFile)(join(process.env.SystemRoot,'explorer.exe'),[join(dir,'exports')],{timeout:5000})
+        } catch (error) {
+          // Explorer may hand the request off to an existing window.
+          if (error.code!==1) return {error:'请在文件资源管理器中打开导出目录。'}
+        }
+        return {value:true}
+      }
       if (op === 'loginStartup') {
         if (!startup || !['status','enable','disable'].includes(input)) return {error:'自启动操作无效。'}
         if (settingStartup) return {error:'正在更新自启动设置。'}
@@ -119,6 +133,9 @@ export async function start(dir, {headless = false, configure, schedule = true, 
         return {value}
       } catch (err) { return {error: err instanceof Notice ? err.message : '操作失败，请检查网络、登录或页面状态。'} }
     })
+    // Playwright defaults to emulated light mode. Only the panel should
+    // follow the actual browser/OS preference.
+    await panel.emulateMedia({colorScheme:null})
     await panel.goto(home)
     await panel.bringToFront()
     const poll = async () => {

@@ -194,7 +194,7 @@ function task(j, stateInfo, sending) {
         '\n\n若时间已过，从明天开始。启用后当天晚于计划时间重启会补发。抖音限制未经许可的自动私信，请确认已获平台许可和对方同意。', '确认启动',() => toggle(true)), busy || !j.checked || j.enabled),
     button(j.suspended?'保持暂停':!j.enabled && j.missedDay===day?'今天不补发':'暂停','plain',
       () => toggle(false), !j.enabled && !j.suspended && j.missedDay!==day),
-    button(j.uncertain ? '待核对' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
+    button(j.uncertain ? '待核对' : j.importedDay===day ? '今日保护' : j.today ? '今日已处理' : j.retry ? '补发一次' : '发送一次',
       'plain', () => sendOnce(j, day), busy || j.today || loginHold),
     button('编辑','plain', () => edit(j,stateInfo),busy),
     button('删除','remove', () => ask('删除这项计划？','将停止给「'+friendLabel(j)+'」定时发送。已产生的记录将保留。','删除', () => call('remove',{id:j.id})),busy))
@@ -205,6 +205,7 @@ function task(j, stateInfo, sending) {
   box.append(title, message)
   const last = j.lastCheck
   if (checking === j.id) box.append(element('p',sending ? '正在检查并发送…' : '正在试运行…','result running'))
+  else if (j.importedDay===day) box.append(element('p','新导入计划，今天不发送。请核对文案并试运行。','result running'))
   else if (j.uncertain) box.append(element('p','发送结果待核对，今天不会重发。','result failed'))
   else if (loginHold && j.enabled) box.append(element('p','登录验证通过后，恢复此计划。','result failed'))
   else if (j.resumedDay===day && j.missed) box.append(element('p','今天的时间已过，可用「补发遗漏」手动处理。','result running'))
@@ -294,6 +295,7 @@ function render(s) {
   latest=s
   renderJobs()
   renderToday(s)
+  if ($('history').open) refreshHistory()
   $('logs').replaceChildren(...s.logs.map(log))
 }
 async function showUpdate(action) {

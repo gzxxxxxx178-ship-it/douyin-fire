@@ -28,7 +28,16 @@ try {
   await app.panel.locator('.job').first().waitFor()
   await app.panel.locator('#startup[aria-checked="true"]').waitFor()
   await app.panel.locator('#check-update:enabled').waitFor()
+  await app.panel.locator('#theme').selectOption('light')
   await app.panel.screenshot({path:'docs/panel.png',fullPage:true,animations:'disabled'})
+  await app.panel.locator('#theme').selectOption('dark')
+  await app.panel.screenshot({path:'docs/dark.png',fullPage:true,animations:'disabled'})
+  app.service.data.history=Object.fromEntries([1,2,3,2,1,3,2].map((sent,i)=>[
+    '2000-03-'+String(15-i).padStart(2,'0'),{sent,skip:(i===0?1:3-sent),failed:0,uncertain:0}
+  ]))
+  await app.panel.locator('#history-open').click()
+  await app.panel.locator('#daily tr').first().waitFor()
+  await app.panel.locator('#history').screenshot({path:'test-results/history-demo.png',animations:'disabled'})
 } finally {
   await app.context.close()
   rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:150})

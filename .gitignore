@@ -19,3 +19,6 @@ updates.json
 runtime/
 /Shihuo.exe
 /Shihuo-Standby.exe
+
+/exports/
+Shihuo-*.json
